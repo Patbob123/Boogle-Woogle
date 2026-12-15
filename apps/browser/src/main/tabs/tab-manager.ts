@@ -1,8 +1,9 @@
 import type { NavAction, TabInfo, TabsState } from '@boogle/protocol'
 import type { Input } from 'electron'
 import { type BaseWindow, WebContentsView } from 'electron'
+import { showContextMenu } from '../context-menu'
 import type { Bounds } from '../layout'
-import { isLoadable } from '../url'
+import { isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
 import { type Command, shortcutFor } from './shortcuts'
 
 const BLANK_BG = '#120c1c'
@@ -37,7 +38,8 @@ class Tab {
   }
 
   info(): TabInfo {
-    const url = this.crashed ? this.lastUrl : this.wc.getURL()
+    const real = this.crashed ? this.lastUrl : this.wc.getURL()
+    const url = isNewTab(real) ? '' : real
     return {
       id: this.id,
       title: this.title || this.wc.getTitle() || '',
@@ -101,7 +103,8 @@ export class TabManager {
     this.wire(tab)
     const at = opts.index ?? this.tabs.length
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)
-    if (url && isLoadable(url)) void tab.wc.loadURL(url)
+    const target = url ?? NEWTAB_URL
+    if (isTabUrl(target)) void tab.wc.loadURL(target)
     if (opts.activate ?? true) this.activate(tab.id)
     else this.notify()
     return tab
@@ -115,7 +118,8 @@ export class TabManager {
     this.activeId = id
     this.o.win.contentView.addChildView(next.view)
     this.layout()
-    if (next.wc.getURL()) next.wc.focus()
+    const current = next.wc.getURL()
+    if (current && !isNewTab(current)) next.wc.focus()
     else this.o.onBlankActive()
     this.notify()
   }
@@ -197,7 +201,7 @@ export class TabManager {
 
   navigate(url: string): void {
     const tab = this.active
-    if (!tab || !isLoadable(url)) return
+    if (!tab || !isTabUrl(url)) return
     tab.crashed = false
     void tab.wc.loadURL(url)
   }
@@ -226,6 +230,12 @@ export class TabManager {
         this.navigate(homeUrl)
         break
     }
+  }
+
+  /** Put the active page back on top of the window (after the chrome UI was raised for a popover). */
+  raiseActive(): void {
+    const tab = this.active
+    if (tab) this.o.win.contentView.addChildView(tab.view)
   }
 
   devtools(): void {
@@ -265,7 +275,7 @@ export class TabManager {
     })
     wc.on('did-start-navigation', (e) => {
       // Pages expect a white canvas; only the empty new-tab view is tinted.
-      if (e.isMainFrame) tab.view.setBackgroundColor('#ffffffff')
+      if (e.isMainFrame && !isNewTab(e.url)) tab.view.setBackgroundColor('#ffffffff')
     })
     wc.on('will-navigate', (e, url) => {
       if (!isLoadable(url)) e.preventDefault()
@@ -289,6 +299,12 @@ export class TabManager {
       }
       return { action: 'deny' }
     })
+    wc.on('context-menu', (_e, params) =>
+      showContextMenu(wc, params, {
+        win: this.o.win,
+        openTab: (url, activate) => this.create(url, { activate, index: this.indexAfter(tab) }),
+      }),
+    )
     wc.on('before-input-event', (e, input: Input) => this.handleInput(e, input, 'page'))
   }
 

@@ -7,6 +7,9 @@ export const Channel = {
   tabAction: 'tabs:action',
   navAction: 'nav:action',
   focusOmnibox: 'ui:focus-omnibox',
+  overlay: 'ui:overlay',
+  downloadsState: 'downloads:state',
+  downloadAction: 'downloads:action',
   windowControl: 'window:control',
   layout: 'window:layout',
 } as const
@@ -60,6 +63,22 @@ export type TabAction = z.infer<typeof TabAction>
 export const NavAction = z.enum(['back', 'forward', 'reload', 'hardReload', 'stop', 'home'])
 export type NavAction = z.infer<typeof NavAction>
 
+export const DownloadInfo = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  received: z.number(),
+  /** 0 when the server didn't say. */
+  total: z.number(),
+  state: z.enum(['progressing', 'completed', 'cancelled', 'interrupted']),
+})
+export type DownloadInfo = z.infer<typeof DownloadInfo>
+
+export const DownloadAction = z.object({
+  type: z.enum(['open', 'show', 'cancel', 'remove', 'clear']),
+  id: z.number().int(),
+})
+export type DownloadAction = z.infer<typeof DownloadAction>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -69,4 +88,8 @@ export interface BoogleApi {
   onLayout(cb: (layout: WindowLayout) => void): () => void
   onTabs(cb: (state: TabsState) => void): () => void
   onFocusOmnibox(cb: () => void): () => void
+  /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
+  setOverlay(open: boolean): void
+  downloadAction(action: DownloadAction): void
+  onDownloads(cb: (list: DownloadInfo[]) => void): () => void
 }

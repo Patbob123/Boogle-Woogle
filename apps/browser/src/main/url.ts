@@ -1,4 +1,21 @@
 const SEARCH_URL = 'https://duckduckgo.com/?q='
+
+/** The built-in new tab page (served by the boogle:// scheme handler). The only internal URL tabs may load. */
+export const NEWTAB_URL = 'boogle://newtab'
+
+/** Chromium reports standard-scheme URLs with a trailing slash, so accept both spellings. */
+export function isNewTab(url: string): boolean {
+  return url === NEWTAB_URL || url === `${NEWTAB_URL}/`
+}
+
+export function searchUrl(query: string): string {
+  return SEARCH_URL + encodeURIComponent(query)
+}
+
+/** Can a tab be navigated here? Web pages and the new tab page. */
+export function isTabUrl(url: string): boolean {
+  return isNewTab(url) || isLoadable(url)
+}
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
 
 /** Is this a URL boogle may load in a tab? Everything else (javascript:, file:, data: ...) is refused. */
@@ -34,5 +51,5 @@ export function resolveInput(raw: string): string | null {
       /* fall through to search */
     }
   }
-  return SEARCH_URL + encodeURIComponent(input)
+  return searchUrl(input)
 }

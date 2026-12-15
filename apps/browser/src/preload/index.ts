@@ -1,4 +1,10 @@
-import { type BoogleApi, Channel, type TabsState, type WindowLayout } from '@boogle/protocol'
+import {
+  type BoogleApi,
+  Channel,
+  type DownloadInfo,
+  type TabsState,
+  type WindowLayout,
+} from '@boogle/protocol'
 import { contextBridge, ipcRenderer } from 'electron'
 
 /** Subscribe to a main -> chrome channel; returns the unsubscribe function. */
@@ -16,6 +22,9 @@ const api: BoogleApi = {
   windowControl: (action) => ipcRenderer.send(Channel.windowControl, action),
   onTabs: (cb) => listen<TabsState>(Channel.tabsState, cb),
   onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
+  setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
+  downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
+  onDownloads: (cb) => listen<DownloadInfo[]>(Channel.downloadsState, cb),
   onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
 

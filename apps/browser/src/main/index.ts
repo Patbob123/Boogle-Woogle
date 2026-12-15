@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import {
   Channel,
+  DownloadAction,
   NavAction,
   NavigateRequest,
   TabAction,
@@ -8,19 +9,24 @@ import {
   type WindowLayout,
 } from '@boogle/protocol'
 import { app, BaseWindow, type IpcMainEvent, ipcMain, session, WebContentsView } from 'electron'
+import { DownloadManager } from './downloads/download-manager'
 import { CARD_RADIUS, pageBounds } from './layout'
+import { handleNewTabScheme, registerNewTabScheme } from './newtab'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
-import { resolveInput } from './url'
+import { NEWTAB_URL, resolveInput } from './url'
 
 // Run natively on Wayland when available, X11 otherwise.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 
-const HOME_URL = 'https://duckduckgo.com'
+const HOME_URL = NEWTAB_URL
+
+registerNewTabScheme()
 
 let win: BaseWindow
 let chrome: WebContentsView
 let tabs: TabManager
+let downloads: DownloadManager
 
 /** Every IPC handler goes through this: only the top frame of the chrome UI may talk to main. */
 function fromChrome(event: IpcMainEvent): boolean {
@@ -104,6 +110,11 @@ function createWindow(): void {
   chrome.setBackgroundColor('#00000000')
   win.contentView.addChildView(chrome)
 
+  downloads = new DownloadManager((list) => {
+    if (!chrome.webContents.isDestroyed()) chrome.webContents.send(Channel.downloadsState, list)
+  })
+  downloads.attach(session.defaultSession)
+
   tabs = new TabManager({
     win,
     bounds: () => {
@@ -137,13 +148,14 @@ function createWindow(): void {
   chrome.webContents.on('did-finish-load', () => {
     sendLayout()
     chrome.webContents.send(Channel.tabsState, tabs.state())
+    chrome.webContents.send(Channel.downloadsState, downloads.list())
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void chrome.webContents.loadURL(devUrl)
   else void chrome.webContents.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 
-  tabs.create(HOME_URL)
+  tabs.create()
   layoutViews()
 }
 
@@ -197,6 +209,19 @@ ipcMain.on(Channel.navAction, (event, payload: unknown) => {
   if (parsed.success) tabs.nav(parsed.data, HOME_URL)
 })
 
+ipcMain.on(Channel.overlay, (event, open: unknown) => {
+  if (!fromChrome(event) || typeof open !== 'boolean') return
+  // Raise the (transparent) chrome UI over the page so popovers can draw there and catch outside clicks.
+  win.contentView.addChildView(chrome)
+  if (!open) tabs.raiseActive()
+})
+
+ipcMain.on(Channel.downloadAction, (event, payload: unknown) => {
+  if (!fromChrome(event)) return
+  const parsed = DownloadAction.safeParse(payload)
+  if (parsed.success) downloads.act(parsed.data)
+})
+
 ipcMain.on(Channel.windowControl, (event, payload: unknown) => {
   if (!fromChrome(event)) return
   const parsed = WindowControl.safeParse(payload)
@@ -210,6 +235,7 @@ app.whenReady().then(() => {
   // Look like stock Chrome so sites that reject "embedded browsers" don't (details in phase 2).
   const ses = session.defaultSession
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
+  handleNewTabScheme()
   createWindow()
 })
 

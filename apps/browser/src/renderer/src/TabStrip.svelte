@@ -1,9 +1,11 @@
 <script lang="ts">
 import type { TabInfo } from '@boogle/protocol'
+import { ui } from './ui.svelte'
 
 let { tabs, activeId }: { tabs: TabInfo[]; activeId: number | null } = $props()
 
-let menu = $state<{ tab: TabInfo; x: number; y: number } | null>(null)
+let menuAt = $state<{ tab: TabInfo; x: number; y: number } | null>(null)
+const menu = $derived(ui.popover === 'tabmenu' ? menuAt : null)
 let dragId = $state<number | null>(null)
 
 const pinned = $derived(tabs.filter((t) => t.pinned))
@@ -20,7 +22,8 @@ function onAuxClick(e: MouseEvent, t: TabInfo) {
 
 function openMenu(e: MouseEvent, tab: TabInfo) {
   e.preventDefault()
-  menu = { tab, x: Math.min(e.clientX, window.innerWidth - 170), y: e.clientY + 6 }
+  menuAt = { tab, x: Math.min(e.clientX, window.innerWidth - 170), y: e.clientY + 6 }
+  ui.popover = 'tabmenu'
 }
 
 function drop(target: TabInfo) {
@@ -32,11 +35,10 @@ function drop(target: TabInfo) {
 
 function item(fn: () => void) {
   fn()
-  menu = null
+  ui.popover = null
 }
 </script>
 
-<svelte:window onclick={() => (menu = null)} onblur={() => (menu = null)} />
 
 {#snippet face(t: TabInfo)}
   {#if t.loading}

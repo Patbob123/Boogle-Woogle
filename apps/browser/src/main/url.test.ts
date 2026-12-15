@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLoadable, resolveInput } from './url'
+import { isLoadable, isNewTab, isTabUrl, resolveInput } from './url'
 
 describe('resolveInput', () => {
   it('passes http(s) urls through', () => {
@@ -31,5 +31,18 @@ describe('isLoadable', () => {
     expect(isLoadable('https://a.com')).toBe(true)
     expect(isLoadable('file:///x')).toBe(false)
     expect(isLoadable('not a url')).toBe(false)
+  })
+})
+
+describe('isNewTab / isTabUrl', () => {
+  it('accepts the new tab page with or without a trailing slash', () => {
+    expect(isNewTab('boogle://newtab')).toBe(true)
+    expect(isNewTab('boogle://newtab/')).toBe(true)
+    expect(isNewTab('boogle://settings')).toBe(false)
+  })
+  it('lets tabs load only web pages and the new tab page', () => {
+    expect(isTabUrl('boogle://newtab')).toBe(true)
+    expect(isTabUrl('boogle://other')).toBe(false)
+    expect(isTabUrl('https://a.com')).toBe(true)
   })
 })

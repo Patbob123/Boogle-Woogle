@@ -1,7 +1,9 @@
 <script lang="ts">
-import type { TabsState, WindowLayout } from '@boogle/protocol'
+import type { DownloadInfo, TabsState, WindowLayout } from '@boogle/protocol'
+import Downloads from './Downloads.svelte'
 import Omnibox from './Omnibox.svelte'
 import TabStrip from './TabStrip.svelte'
+import { ui } from './ui.svelte'
 
 let tabsState = $state<TabsState>({
   tabs: [],
@@ -10,6 +12,7 @@ let tabsState = $state<TabsState>({
   canGoForward: false,
 })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false })
+let downloads = $state<DownloadInfo[]>([])
 let omnibox = $state<{ focus(): void }>()
 
 const active = $derived(tabsState.tabs.find((t) => t.id === tabsState.activeId))
@@ -18,6 +21,7 @@ $effect(() => {
   const offs = [
     window.boogle.onTabs((s) => (tabsState = s)),
     window.boogle.onLayout((l) => (layout = l)),
+    window.boogle.onDownloads((d) => (downloads = d)),
     window.boogle.onFocusOmnibox(() => omnibox?.focus()),
   ]
   return () => {
@@ -26,7 +30,19 @@ $effect(() => {
 })
 
 const nav = window.boogle.navAction
+
+// Tell main whether a popover is open so it can raise this UI above the page.
+$effect(() => {
+  window.boogle.setOverlay(ui.popover !== null)
+})
+// Switching tabs dismisses popovers.
+$effect(() => {
+  void tabsState.activeId
+  ui.popover = null
+})
 </script>
+
+<svelte:window onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
 
 <div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized}>
   <header class="top">
@@ -44,7 +60,7 @@ const nav = window.boogle.navAction
       <button aria-label={active?.loading ? 'Stop' : 'Reload'} onclick={() => nav(active?.loading ? 'stop' : 'reload')}>{active?.loading ? '✕' : '⟳'}</button>
     </div>
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
-    <div class="nav spacer"></div>
+    <div class="nav right"><Downloads list={downloads} /></div>
   </div>
 </div>
 
@@ -99,6 +115,9 @@ const nav = window.boogle.navAction
     display: flex;
     gap: 2px;
     width: 96px;
+  }
+  .nav.right {
+    justify-content: flex-end;
   }
   .nav button {
     width: 28px;
