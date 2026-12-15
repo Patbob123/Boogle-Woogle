@@ -1,6 +1,7 @@
 <script lang="ts">
-import type { DownloadInfo, TabsState, WindowLayout } from '@boogle/protocol'
+import type { DownloadInfo, HistoryEntry, TabsState, WindowLayout } from '@boogle/protocol'
 import Downloads from './Downloads.svelte'
+import FindBar from './FindBar.svelte'
 import Omnibox from './Omnibox.svelte'
 import TabStrip from './TabStrip.svelte'
 import { ui } from './ui.svelte'
@@ -19,9 +20,15 @@ const active = $derived(tabsState.tabs.find((t) => t.id === tabsState.activeId))
 
 $effect(() => {
   const offs = [
-    window.boogle.onTabs((s) => (tabsState = s)),
-    window.boogle.onLayout((l) => (layout = l)),
-    window.boogle.onDownloads((d) => (downloads = d)),
+    window.boogle.onTabs((s) => {
+      tabsState = s
+    }),
+    window.boogle.onLayout((l) => {
+      layout = l
+    }),
+    window.boogle.onDownloads((d) => {
+      downloads = d
+    }),
     window.boogle.onFocusOmnibox(() => omnibox?.focus()),
   ]
   return () => {
@@ -31,13 +38,41 @@ $effect(() => {
 
 const nav = window.boogle.navAction
 
+// Long-press (or right-click) on back/forward lists the pages in that direction.
+let hist = $state<{ dir: 'back' | 'forward'; entries: HistoryEntry[] } | null>(null)
+let pressTimer: ReturnType<typeof setTimeout> | undefined
+let longPressed = false
+
+async function showHistory(dir: 'back' | 'forward') {
+  const entries = await window.boogle.getHistory(dir)
+  if (!entries.length) return
+  hist = { dir, entries }
+  ui.popover = 'history'
+}
+function pressStart(dir: 'back' | 'forward') {
+  longPressed = false
+  pressTimer = setTimeout(() => {
+    longPressed = true
+    void showHistory(dir)
+  }, 450)
+}
+function pressEnd() {
+  clearTimeout(pressTimer)
+}
+function step(dir: 'back' | 'forward') {
+  // The click that ends a long-press must not also navigate.
+  if (longPressed) longPressed = false
+  else nav(dir)
+}
+
 // Tell main whether a popover is open so it can raise this UI above the page.
 $effect(() => {
   window.boogle.setOverlay(ui.popover !== null)
 })
 // Switching tabs dismisses popovers.
+const activeTabId = $derived(tabsState.activeId)
 $effect(() => {
-  void tabsState.activeId
+  void activeTabId
   ui.popover = null
 })
 </script>
@@ -55,13 +90,46 @@ $effect(() => {
   </header>
   <div class="toolbar">
     <div class="nav">
-      <button aria-label="Back" disabled={!tabsState.canGoBack} onclick={() => nav('back')}>‹</button>
-      <button aria-label="Forward" disabled={!tabsState.canGoForward} onclick={() => nav('forward')}>›</button>
+      <button
+        aria-label="Back"
+        disabled={!tabsState.canGoBack}
+        onpointerdown={() => pressStart('back')}
+        onpointerup={pressEnd}
+        onpointerleave={pressEnd}
+        oncontextmenu={(e) => (e.preventDefault(), void showHistory('back'))}
+        onclick={() => step('back')}>‹</button>
+      <button
+        aria-label="Forward"
+        disabled={!tabsState.canGoForward}
+        onpointerdown={() => pressStart('forward')}
+        onpointerup={pressEnd}
+        onpointerleave={pressEnd}
+        oncontextmenu={(e) => (e.preventDefault(), void showHistory('forward'))}
+        onclick={() => step('forward')}>›</button>
       <button aria-label={active?.loading ? 'Stop' : 'Reload'} onclick={() => nav(active?.loading ? 'stop' : 'reload')}>{active?.loading ? '✕' : '⟳'}</button>
     </div>
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
-    <div class="nav right"><Downloads list={downloads} /></div>
+    <div class="right">
+      <FindBar activeId={tabsState.activeId} />
+      {#if active && active.zoom !== 100}
+        <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
+      {/if}
+      <Downloads list={downloads} />
+    </div>
   </div>
+  {#if ui.popover === 'history' && hist}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="hist" onclick={(e) => e.stopPropagation()}>
+      {#each hist.entries as entry (entry.index)}
+        <button
+          title={entry.url}
+          onclick={() => {
+            window.boogle.goToHistory({ index: entry.index })
+            ui.popover = null
+          }}>{entry.title}</button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -116,8 +184,54 @@ $effect(() => {
     gap: 2px;
     width: 96px;
   }
-  .nav.right {
+  .right {
+    display: flex;
+    align-items: center;
     justify-content: flex-end;
+    gap: 6px;
+    min-width: 96px;
+  }
+  .zoom {
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+  }
+  .zoom:hover {
+    background: var(--surface-hover);
+  }
+  .hist {
+    position: fixed;
+    top: 72px;
+    left: 12px;
+    z-index: 10;
+    width: 280px;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--tint-solid);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .hist button {
+    display: block;
+    width: 100%;
+    padding: 6px 10px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hist button:hover {
+    background: var(--surface-hover);
   }
   .nav button {
     width: 28px;

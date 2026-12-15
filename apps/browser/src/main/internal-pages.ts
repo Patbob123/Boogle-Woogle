@@ -1,5 +1,5 @@
 import { protocol } from 'electron'
-import { NEWTAB_URL } from './url'
+import { errorPageHtml, parseErrorUrl } from './error-page'
 
 // Static, script-free page: one search box that submits straight to the search engine.
 const HTML = `<!doctype html>
@@ -22,19 +22,29 @@ const CSP =
   "default-src 'none'; style-src 'unsafe-inline'; form-action https://duckduckgo.com; base-uri 'none'"
 
 /** Must run before the app is ready. */
-export function registerNewTabScheme(): void {
+export function registerInternalScheme(): void {
   protocol.registerSchemesAsPrivileged([
     { scheme: 'boogle', privileges: { standard: true, secure: true } },
   ])
 }
 
-/** Serves boogle://newtab and nothing else. Run once the app is ready. */
-export function handleNewTabScheme(): void {
+const ERROR_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"
+
+function page(html: string, csp: string): Response {
+  return new Response(html, {
+    headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp },
+  })
+}
+
+/** Serves boogle://newtab and boogle://error and nothing else. Run once the app is ready. */
+export function handleInternalScheme(): void {
   protocol.handle('boogle', (request) => {
-    if (request.url.replace(/\/$/, '') !== NEWTAB_URL)
-      return new Response('Not found', { status: 404 })
-    return new Response(HTML, {
-      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP },
-    })
+    const url = new URL(request.url)
+    if (url.host === 'newtab') return page(HTML, CSP)
+    if (url.host === 'error') {
+      const info = parseErrorUrl(request.url)
+      if (info) return page(errorPageHtml(info), ERROR_CSP)
+    }
+    return new Response('Not found', { status: 404 })
   })
 }

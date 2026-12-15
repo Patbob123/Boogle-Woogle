@@ -10,6 +10,9 @@ export type Command =
   | { type: 'focusOmnibox' }
   | { type: 'fullscreen' }
   | { type: 'devtools' }
+  | { type: 'find' }
+  | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
+  | { type: 'newWindow' }
 
 export interface KeyInput {
   type: string
@@ -30,6 +33,11 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'PageDown' && !i.shift) return { type: 'nextTab' }
     if (key === 'PageUp' && !i.shift) return { type: 'prevTab' }
     if (key === 'l') return { type: 'focusOmnibox' }
+    if (key === 'f' && !i.shift) return { type: 'find' }
+    if (key === 'n' && !i.shift) return { type: 'newWindow' }
+    if (key === '=' || key === '+') return { type: 'zoom', action: 'in' }
+    if (key === '-' || key === '_') return { type: 'zoom', action: 'out' }
+    if (key === '0') return { type: 'zoom', action: 'reset' }
     if (key === 'r') return { type: 'nav', action: i.shift ? 'hardReload' : 'reload' }
     if (key === 'F5') return { type: 'nav', action: 'hardReload' }
     if (/^[1-9]$/.test(key) && !i.shift) return { type: 'gotoTab', n: Number(key) }

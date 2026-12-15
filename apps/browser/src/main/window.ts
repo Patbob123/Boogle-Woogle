@@ -1,0 +1,183 @@
+import { join } from 'node:path'
+import { Channel, type DownloadInfo, type FindAction, type WindowLayout } from '@boogle/protocol'
+import { BaseWindow, type WebContents, WebContentsView } from 'electron'
+import { CARD_RADIUS, pageBounds } from './layout'
+import type { Command } from './tabs/shortcuts'
+import { TabManager } from './tabs/tab-manager'
+import type { ZoomStore } from './tabs/zoom'
+import { NEWTAB_URL } from './url'
+
+export interface WindowDeps {
+  zoom: ZoomStore
+  downloads: () => DownloadInfo[]
+  newWindow: () => void
+  onClosed: (w: BrowserWindowController) => void
+}
+
+/** One browser window: a transparent chrome UI view plus the tabs' page views, stacked on top. */
+export class BrowserWindowController {
+  readonly win: BaseWindow
+  readonly chrome: WebContentsView
+  readonly tabs: TabManager
+
+  constructor(private readonly deps: WindowDeps) {
+    this.win = new BaseWindow({
+      width: 1280,
+      height: 800,
+      minWidth: 480,
+      minHeight: 320,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      title: 'Boogle Woogle',
+    })
+
+    // Chrome UI: fills the window, transparent, so the frosted tint comes from its own CSS.
+    this.chrome = new WebContentsView({
+      webPreferences: {
+        preload: join(import.meta.dirname, '../preload/index.cjs'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    })
+    this.chrome.setBackgroundColor('#00000000')
+    this.win.contentView.addChildView(this.chrome)
+
+    this.tabs = new TabManager({
+      win: this.win,
+      zoom: deps.zoom,
+      bounds: () => {
+        const [w = 0, h = 0] = this.win.getContentSize()
+        const fullscreen = this.win.isFullScreen()
+        return { ...pageBounds(w, h, fullscreen), radius: fullscreen ? 0 : CARD_RADIUS }
+      },
+      onChange: (state) => this.send(Channel.tabsState, state),
+      onFindResult: (r) => this.send(Channel.findResult, r),
+      onCommand: (c) => this.runCommand(c),
+      onBlankActive: () => this.runCommand({ type: 'focusOmnibox' }),
+    })
+
+    // The chrome UI never navigates and never opens windows.
+    const wc = this.chrome.webContents
+    wc.on('will-navigate', (e) => e.preventDefault())
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('before-input-event', (e, input) => this.tabs.handleInput(e, input, 'chrome'))
+    wc.on('did-finish-load', () => {
+      this.sendLayout()
+      this.send(Channel.tabsState, this.tabs.state())
+      this.send(Channel.downloadsState, deps.downloads())
+    })
+
+    const onWindowChange = () => {
+      this.layoutViews()
+      this.sendLayout()
+    }
+    this.win.on('resize', () => this.layoutViews())
+    this.win.on('maximize', onWindowChange)
+    this.win.on('unmaximize', onWindowChange)
+    this.win.on('enter-full-screen', onWindowChange)
+    this.win.on('leave-full-screen', onWindowChange)
+    this.win.on('closed', () => {
+      this.tabs.destroyAll()
+      if (!wc.isDestroyed()) wc.close()
+      deps.onClosed(this)
+    })
+
+    const devUrl = process.env.ELECTRON_RENDERER_URL
+    if (devUrl) void wc.loadURL(devUrl)
+    else void wc.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+
+    this.tabs.create()
+    this.layoutViews()
+  }
+
+  /** Is this IPC message from the top frame of this window's chrome UI? */
+  owns(e: { sender: WebContents; senderFrame?: unknown }): boolean {
+    const wc = this.chrome.webContents
+    return !wc.isDestroyed() && e.sender === wc && e.senderFrame === wc.mainFrame
+  }
+
+  send(channel: string, ...args: unknown[]): void {
+    const wc = this.chrome.webContents
+    if (!wc.isDestroyed()) wc.send(channel, ...args)
+  }
+
+  /** Raise the (transparent) chrome UI over the page so popovers can draw there and catch outside clicks. */
+  setOverlay(open: boolean): void {
+    this.win.contentView.addChildView(this.chrome)
+    if (!open) this.tabs.raiseActive()
+  }
+
+  find(a: FindAction): void {
+    if (a.type === 'find') this.tabs.find(a.text, a.forward, a.next)
+    else {
+      this.tabs.stopFind()
+      this.tabs.active?.wc.focus()
+    }
+  }
+
+  private layoutViews(): void {
+    const [width = 0, height = 0] = this.win.getContentSize()
+    this.chrome.setBounds({ x: 0, y: 0, width, height })
+    this.tabs.layout()
+  }
+
+  private sendLayout(): void {
+    const layout: WindowLayout = {
+      fullscreen: this.win.isFullScreen(),
+      maximized: this.win.isMaximized(),
+    }
+    this.send(Channel.layout, layout)
+  }
+
+  runCommand(c: Command): void {
+    const tabs = this.tabs
+    switch (c.type) {
+      case 'newTab':
+        tabs.create()
+        break
+      case 'closeTab': {
+        const id = tabs.active?.id
+        if (id !== undefined) tabs.close(id)
+        break
+      }
+      case 'reopenTab':
+        tabs.reopen()
+        break
+      case 'nextTab':
+        tabs.step(1)
+        break
+      case 'prevTab':
+        tabs.step(-1)
+        break
+      case 'gotoTab':
+        tabs.goto(c.n)
+        break
+      case 'nav':
+        tabs.nav(c.action, NEWTAB_URL)
+        break
+      case 'focusOmnibox':
+        this.chrome.webContents.focus()
+        this.send(Channel.focusOmnibox)
+        break
+      case 'find':
+        this.chrome.webContents.focus()
+        this.send(Channel.findOpen)
+        break
+      case 'zoom':
+        if (c.action === 'reset') tabs.nav('zoomReset', NEWTAB_URL)
+        else tabs.zoomBy(c.action === 'in' ? 1 : -1)
+        break
+      case 'fullscreen':
+        this.win.setFullScreen(!this.win.isFullScreen())
+        break
+      case 'devtools':
+        tabs.devtools()
+        break
+      case 'newWindow':
+        this.deps.newWindow()
+        break
+    }
+  }
+}

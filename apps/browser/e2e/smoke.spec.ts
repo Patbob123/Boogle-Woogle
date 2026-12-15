@@ -82,3 +82,84 @@ test('new tab page loads and downloads are saved and listed', async () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+/** Playwright's own key events skip the main-process shortcut handler, so send them the way a real keyboard does. */
+async function shortcut(app: ElectronApplication, key: string, modifiers: string[]) {
+  await app.evaluate(
+    ({ webContents }, [k, mods]) => {
+      const wc = webContents
+        .getAllWebContents()
+        .find((w) => w.getURL().includes('renderer/index.html'))
+      if (!wc) return
+      wc.focus()
+      const m = mods as ('control' | 'shift')[]
+      wc.sendInputEvent({ type: 'keyDown', keyCode: k as string, modifiers: m })
+      wc.sendInputEvent({ type: 'keyUp', keyCode: k as string, modifiers: m })
+    },
+    [key, modifiers] as const,
+  )
+}
+
+async function go(ui: Page, url: string) {
+  if (await ui.locator('.display').count()) await ui.locator('.display').click()
+  await ui.locator('input').fill(url)
+  await ui.locator('input').press('Enter')
+}
+
+test('find in page, zoom, error page and a second window', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>local</title><body>needle one needle two needle three</body>')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await electron.launch({
+    args: ['.', '--no-sandbox'],
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
+  })
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, `http://127.0.0.1:${port}/`)
+    await expect(ui.getByRole('tab').first()).toContainText('local')
+
+    // Find: Ctrl+F opens the bar, typing counts matches.
+    await shortcut(app, 'F', ['control'])
+    await ui.getByPlaceholder('Find in page').fill('needle')
+    await expect(ui.getByText('1/3')).toBeVisible()
+    await ui.keyboard.press('Enter')
+    await expect(ui.getByText('2/3')).toBeVisible()
+    await ui.keyboard.press('Escape')
+    await expect(ui.getByPlaceholder('Find in page')).toHaveCount(0)
+
+    // Zoom is shown as a pill and resets on click.
+    await shortcut(app, '=', ['control'])
+    await expect(ui.getByTitle('Reset zoom')).toHaveText('110%')
+    await ui.getByTitle('Reset zoom').click()
+    await expect(ui.getByTitle('Reset zoom')).toHaveCount(0)
+
+    // Right-click Back lists earlier pages; picking one goes there.
+    await go(ui, `http://127.0.0.1:${port}/second`)
+    await expect(ui.locator('.display')).toContainText('/second')
+    await ui.getByLabel('Back').click({ button: 'right' })
+    await ui.locator('.hist button').first().click()
+    await expect(ui.locator('.display')).not.toContainText('/second')
+
+    // A failed load becomes an error page, and the address bar keeps the failed URL.
+    await go(ui, 'http://127.0.0.1:1/')
+    await expect
+      .poll(() => app.windows().some((w) => w.url().startsWith('boogle://error')))
+      .toBe(true)
+    await expect(ui.locator('.display')).toContainText('127.0.0.1:1')
+
+    // Ctrl+N opens a second window.
+    await shortcut(app, 'N', ['control'])
+    await expect
+      .poll(() => app.windows().filter((w) => w.url().includes('renderer/index.html')).length)
+      .toBe(2)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

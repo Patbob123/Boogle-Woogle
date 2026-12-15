@@ -1,19 +1,23 @@
-import type { NavAction, TabInfo, TabsState } from '@boogle/protocol'
-import type { Input } from 'electron'
-import { type BaseWindow, WebContentsView } from 'electron'
+import type {
+  FindResult,
+  HistoryDirection,
+  HistoryEntry,
+  NavAction,
+  TabInfo,
+  TabsState,
+} from '@boogle/protocol'
+import { type BaseWindow, type Input, WebContentsView } from 'electron'
 import { showContextMenu } from '../context-menu'
+import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { Bounds } from '../layout'
 import { isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
-import { type Command, shortcutFor } from './shortcuts'
+import type { Command } from './shortcuts'
+import { shortcutFor } from './shortcuts'
+import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
 
 const BLANK_BG = '#120c1c'
 const MAX_CLOSED = 20
-
-const CRASH_PAGE = `data:text/html;charset=utf-8,${encodeURIComponent(
-  `<!doctype html><meta charset=utf-8><title>Tab crashed</title>
-<body style="font:15px system-ui;background:#120c1c;color:#e8d9f0;display:grid;place-items:center;height:100vh;margin:0">
-<div style="text-align:center"><h2 style="font-weight:500">This tab crashed</h2><p style="opacity:.6">Press F5 to reload it.</p></div>`,
-)}`
+const MAX_HISTORY = 15
 
 class Tab {
   readonly view: WebContentsView
@@ -21,9 +25,6 @@ class Tab {
   favicon: string | null = null
   audible = false
   pinned = false
-  crashed = false
-  /** URL to restore if the tab crashes (the crash page replaces the real URL). */
-  lastUrl = ''
 
   constructor(readonly id: number) {
     this.view = new WebContentsView({
@@ -37,33 +38,41 @@ class Tab {
     return this.view.webContents
   }
 
+  /** The address to show: the page behind an error page, nothing for the new tab page. */
+  get displayUrl(): string {
+    const url = this.wc.getURL()
+    if (isErrorPage(url)) return failedUrlOf(url) ?? ''
+    return isNewTab(url) ? '' : url
+  }
+
   info(): TabInfo {
-    const real = this.crashed ? this.lastUrl : this.wc.getURL()
-    const url = isNewTab(real) ? '' : real
     return {
       id: this.id,
       title: this.title || this.wc.getTitle() || '',
-      url,
+      url: this.displayUrl,
       favicon: this.favicon,
       loading: this.wc.isLoading(),
       audible: this.audible,
       muted: this.wc.audioMuted,
       pinned: this.pinned,
+      zoom: levelToPercent(this.wc.getZoomLevel()),
     }
   }
 }
 
 export interface TabManagerOptions {
   win: BaseWindow
+  zoom: ZoomStore
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
+  onFindResult: (result: FindResult) => void
   onCommand: (command: Command, source: 'page' | 'chrome') => void
   onBlankActive: () => void
 }
 
 /**
- * Owns every tab. Each tab is one WebContentsView; only the active one is attached to the window,
+ * Owns every tab of one window. Each tab is one WebContentsView; only the active one is attached,
  * so background tabs cost no compositing.
  */
 export class TabManager {
@@ -114,12 +123,14 @@ export class TabManager {
     const next = this.tabs.find((t) => t.id === id)
     if (!next || next.id === this.activeId) return
     const prev = this.active
-    if (prev) this.o.win.contentView.removeChildView(prev.view)
+    if (prev) {
+      prev.wc.stopFindInPage('clearSelection')
+      this.o.win.contentView.removeChildView(prev.view)
+    }
     this.activeId = id
     this.o.win.contentView.addChildView(next.view)
     this.layout()
-    const current = next.wc.getURL()
-    if (current && !isNewTab(current)) next.wc.focus()
+    if (next.displayUrl) next.wc.focus()
     else this.o.onBlankActive()
     this.notify()
   }
@@ -128,7 +139,7 @@ export class TabManager {
     const i = this.tabs.findIndex((t) => t.id === id)
     const tab = this.tabs[i]
     if (!tab) return
-    const url = tab.crashed ? tab.lastUrl : tab.wc.getURL()
+    const url = tab.displayUrl
     if (url && isLoadable(url)) {
       this.closed.push(url)
       if (this.closed.length > MAX_CLOSED) this.closed.shift()
@@ -145,6 +156,13 @@ export class TabManager {
     else this.notify()
   }
 
+  /** Window is going away: release every page. */
+  destroyAll(): void {
+    for (const t of this.tabs) if (!t.wc.isDestroyed()) t.wc.close()
+    this.tabs = []
+    this.activeId = null
+  }
+
   closeOthers(id: number): void {
     for (const t of [...this.tabs]) if (t.id !== id && !t.pinned) this.close(t.id)
   }
@@ -157,8 +175,7 @@ export class TabManager {
   duplicate(id: number): void {
     const t = this.tabs.find((x) => x.id === id)
     if (!t) return
-    const i = this.tabs.indexOf(t)
-    this.create(t.crashed ? t.lastUrl : t.wc.getURL(), { index: i + 1 })
+    this.create(t.displayUrl || undefined, { index: this.tabs.indexOf(t) + 1 })
   }
 
   move(id: number, index: number): void {
@@ -202,7 +219,6 @@ export class TabManager {
   navigate(url: string): void {
     const tab = this.active
     if (!tab || !isTabUrl(url)) return
-    tab.crashed = false
     void tab.wc.loadURL(url)
   }
 
@@ -218,18 +234,77 @@ export class TabManager {
         if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward()
         break
       case 'reload':
-      case 'hardReload':
-        if (tab.crashed) this.navigate(tab.lastUrl)
+      case 'hardReload': {
+        // On an error page, "reload" retries the page that failed.
+        const failed = failedUrlOf(wc.getURL())
+        if (failed) this.navigate(failed)
         else if (action === 'reload') wc.reload()
         else wc.reloadIgnoringCache()
         break
+      }
       case 'stop':
         wc.stop()
         break
       case 'home':
         this.navigate(homeUrl)
         break
+      case 'zoomReset':
+        this.setZoom(tab, 0)
+        break
     }
+  }
+
+  // --- history menu (long-press back/forward) ---
+
+  history(direction: HistoryDirection): HistoryEntry[] {
+    const nav = this.active?.wc.navigationHistory
+    if (!nav) return []
+    const entries = nav.getAllEntries()
+    const here = nav.getActiveIndex()
+    const out: HistoryEntry[] = []
+    const indexes =
+      direction === 'back'
+        ? Array.from({ length: here }, (_, k) => here - 1 - k)
+        : Array.from({ length: Math.max(0, entries.length - here - 1) }, (_, k) => here + 1 + k)
+    for (const index of indexes.slice(0, MAX_HISTORY)) {
+      const e = entries[index]
+      if (!e) continue
+      out.push({ index, title: isNewTab(e.url) ? 'New tab' : e.title || e.url, url: e.url })
+    }
+    return out
+  }
+
+  goToHistory(index: number): void {
+    const nav = this.active?.wc.navigationHistory
+    if (nav && index >= 0 && index < nav.length()) nav.goToIndex(index)
+  }
+
+  // --- find in page ---
+
+  find(text: string, forward: boolean, next: boolean): void {
+    this.active?.wc.findInPage(text, { forward, findNext: next })
+  }
+
+  stopFind(): void {
+    this.active?.wc.stopFindInPage('clearSelection')
+  }
+
+  // --- zoom (remembered per site) ---
+
+  zoomBy(dir: 1 | -1): void {
+    const tab = this.active
+    if (tab) this.setZoom(tab, stepZoom(tab.wc.getZoomLevel(), dir))
+  }
+
+  private setZoom(tab: Tab, level: number): void {
+    tab.wc.setZoomLevel(level)
+    this.o.zoom.set(zoomHost(tab.wc.getURL()), level)
+    this.notify()
+  }
+
+  private applyRememberedZoom(tab: Tab): void {
+    const host = zoomHost(tab.wc.getURL())
+    if (host) tab.wc.setZoomLevel(this.o.zoom.get(host))
   }
 
   /** Put the active page back on top of the window (after the chrome UI was raised for a popover). */
@@ -258,9 +333,10 @@ export class TabManager {
     wc.on('did-navigate-in-page', changed)
     wc.on('did-navigate', () => {
       tab.favicon = null
-      tab.crashed = false
+      this.applyRememberedZoom(tab)
       changed()
     })
+    wc.on('dom-ready', () => this.applyRememberedZoom(tab))
     wc.on('page-title-updated', (_e, title) => {
       tab.title = title
       changed()
@@ -274,20 +350,38 @@ export class TabManager {
       changed()
     })
     wc.on('did-start-navigation', (e) => {
-      // Pages expect a white canvas; only the empty new-tab view is tinted.
-      if (e.isMainFrame && !isNewTab(e.url)) tab.view.setBackgroundColor('#ffffffff')
+      // Pages expect a white canvas; only the internal pages are tinted.
+      if (e.isMainFrame && isTabUrl(e.url) && !isNewTab(e.url))
+        tab.view.setBackgroundColor('#ffffffff')
     })
     wc.on('will-navigate', (e, url) => {
-      if (!isLoadable(url)) e.preventDefault()
+      if (isLoadable(url)) return
+      // Error pages link back to the new tab page; nothing else may reach boogle://.
+      if (isNewTab(url) && isErrorPage(wc.getURL())) return
+      e.preventDefault()
+    })
+    wc.on('found-in-page', (_e, r) => {
+      if (r.finalUpdate && tab.id === this.activeId) {
+        this.o.onFindResult({ ordinal: r.activeMatchOrdinal, matches: r.matches })
+      }
+    })
+    wc.on('did-fail-load', (_e, code, desc, validatedUrl, isMainFrame) => {
+      // -3 is a navigation superseded by another one, not a failure.
+      if (!isMainFrame || code === -3 || !isLoadable(validatedUrl)) return
+      void wc.loadURL(
+        errorPageUrl({
+          kind: isCertError(code) ? 'cert' : 'net',
+          code,
+          desc,
+          url: validatedUrl,
+        }),
+      )
     })
     wc.on('render-process-gone', (_e, details) => {
       if (details.reason === 'clean-exit') return
-      tab.lastUrl = wc.getURL() || tab.lastUrl
-      tab.crashed = true
-      void wc.loadURL(CRASH_PAGE)
-    })
-    wc.on('did-navigate', () => {
-      if (!tab.crashed) tab.lastUrl = wc.getURL()
+      void wc.loadURL(
+        errorPageUrl({ kind: 'crash', code: 0, desc: details.reason, url: tab.displayUrl }),
+      )
     })
     // Pages never create windows: popups and target=_blank become tabs.
     wc.setWindowOpenHandler(({ url, disposition }) => {

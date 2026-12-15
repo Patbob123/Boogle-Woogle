@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NavAction, NavigateRequest, TabAction, TabsState } from './ipc'
+import { FindAction, HistoryGo, NavAction, NavigateRequest, TabAction, TabsState } from './ipc'
 
 describe('ipc schemas', () => {
   it('accepts a navigate request', () => {
@@ -22,5 +22,15 @@ describe('ipc schemas', () => {
   it('validates nav actions', () => {
     expect(NavAction.safeParse('back').success).toBe(true)
     expect(NavAction.safeParse('rm -rf').success).toBe(false)
+  })
+  it('validates find and history requests', () => {
+    expect(
+      FindAction.safeParse({ type: 'find', text: 'cat', forward: true, next: false }).success,
+    ).toBe(true)
+    expect(
+      FindAction.safeParse({ type: 'find', text: '', forward: true, next: false }).success,
+    ).toBe(false)
+    expect(FindAction.safeParse({ type: 'stop' }).success).toBe(true)
+    expect(HistoryGo.safeParse({ index: -1 }).success).toBe(false)
   })
 })

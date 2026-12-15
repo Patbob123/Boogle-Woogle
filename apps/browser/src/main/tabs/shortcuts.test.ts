@@ -29,6 +29,17 @@ describe('shortcutFor', () => {
     })
     expect(shortcutFor(k('l', { control: true }))).toEqual({ type: 'focusOmnibox' })
   })
+  it('maps find, zoom and new window', () => {
+    expect(shortcutFor(k('f', { control: true }))).toEqual({ type: 'find' })
+    expect(shortcutFor(k('=', { control: true }))).toEqual({ type: 'zoom', action: 'in' })
+    expect(shortcutFor(k('+', { control: true, shift: true }))).toEqual({
+      type: 'zoom',
+      action: 'in',
+    })
+    expect(shortcutFor(k('-', { control: true }))).toEqual({ type: 'zoom', action: 'out' })
+    expect(shortcutFor(k('0', { control: true }))).toEqual({ type: 'zoom', action: 'reset' })
+    expect(shortcutFor(k('n', { control: true }))).toEqual({ type: 'newWindow' })
+  })
   it('ignores plain keys, key-ups and the meta key', () => {
     expect(shortcutFor(k('t'))).toBeNull()
     expect(shortcutFor({ ...k('t', { control: true }), type: 'keyUp' })).toBeNull()

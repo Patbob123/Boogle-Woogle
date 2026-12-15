@@ -10,6 +10,11 @@ export const Channel = {
   overlay: 'ui:overlay',
   downloadsState: 'downloads:state',
   downloadAction: 'downloads:action',
+  findAction: 'find:action',
+  findResult: 'find:result',
+  findOpen: 'find:open',
+  historyList: 'nav:history',
+  historyGo: 'nav:history-go',
   windowControl: 'window:control',
   layout: 'window:layout',
 } as const
@@ -35,6 +40,8 @@ export const TabInfo = z.object({
   audible: z.boolean(),
   muted: z.boolean(),
   pinned: z.boolean(),
+  /** Page zoom in percent (100 = normal). */
+  zoom: z.number().int(),
 })
 export type TabInfo = z.infer<typeof TabInfo>
 
@@ -60,7 +67,15 @@ export const TabAction = z.discriminatedUnion('type', [
 ])
 export type TabAction = z.infer<typeof TabAction>
 
-export const NavAction = z.enum(['back', 'forward', 'reload', 'hardReload', 'stop', 'home'])
+export const NavAction = z.enum([
+  'back',
+  'forward',
+  'reload',
+  'hardReload',
+  'stop',
+  'home',
+  'zoomReset',
+])
 export type NavAction = z.infer<typeof NavAction>
 
 export const DownloadInfo = z.object({
@@ -79,6 +94,34 @@ export const DownloadAction = z.object({
 })
 export type DownloadAction = z.infer<typeof DownloadAction>
 
+export const FindAction = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('find'),
+    text: z.string().min(1).max(500),
+    forward: z.boolean(),
+    /** false for a new search, true to step to the next match of the same text. */
+    next: z.boolean(),
+  }),
+  z.object({ type: z.literal('stop') }),
+])
+export type FindAction = z.infer<typeof FindAction>
+
+export const FindResult = z.object({ ordinal: z.number().int(), matches: z.number().int() })
+export type FindResult = z.infer<typeof FindResult>
+
+export const HistoryDirection = z.enum(['back', 'forward'])
+export type HistoryDirection = z.infer<typeof HistoryDirection>
+
+export const HistoryEntry = z.object({
+  index: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+})
+export type HistoryEntry = z.infer<typeof HistoryEntry>
+
+export const HistoryGo = z.object({ index: z.number().int().min(0) })
+export type HistoryGo = z.infer<typeof HistoryGo>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -91,5 +134,10 @@ export interface BoogleApi {
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
   downloadAction(action: DownloadAction): void
+  findAction(action: FindAction): void
+  onFindResult(cb: (result: FindResult) => void): () => void
+  onFindOpen(cb: () => void): () => void
+  getHistory(direction: HistoryDirection): Promise<HistoryEntry[]>
+  goToHistory(go: HistoryGo): void
   onDownloads(cb: (list: DownloadInfo[]) => void): () => void
 }

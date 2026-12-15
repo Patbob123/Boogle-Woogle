@@ -2,6 +2,7 @@ import {
   type BoogleApi,
   Channel,
   type DownloadInfo,
+  type FindResult,
   type TabsState,
   type WindowLayout,
 } from '@boogle/protocol'
@@ -24,6 +25,11 @@ const api: BoogleApi = {
   onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
   setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
+  findAction: (action) => ipcRenderer.send(Channel.findAction, action),
+  onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),
+  onFindOpen: (cb) => listen<void>(Channel.findOpen, () => cb()),
+  getHistory: (direction) => ipcRenderer.invoke(Channel.historyList, direction),
+  goToHistory: (go) => ipcRenderer.send(Channel.historyGo, go),
   onDownloads: (cb) => listen<DownloadInfo[]>(Channel.downloadsState, cb),
   onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
