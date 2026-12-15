@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { type KeyInput, shortcutFor } from './shortcuts'
+
+const k = (key: string, mods: Partial<KeyInput> = {}): KeyInput => ({
+  type: 'keyDown',
+  key,
+  control: false,
+  shift: false,
+  alt: false,
+  meta: false,
+  ...mods,
+})
+
+describe('shortcutFor', () => {
+  it('maps tab shortcuts', () => {
+    expect(shortcutFor(k('t', { control: true }))).toEqual({ type: 'newTab' })
+    expect(shortcutFor(k('T', { control: true, shift: true }))).toEqual({ type: 'reopenTab' })
+    expect(shortcutFor(k('w', { control: true }))).toEqual({ type: 'closeTab' })
+    expect(shortcutFor(k('Tab', { control: true }))).toEqual({ type: 'nextTab' })
+    expect(shortcutFor(k('Tab', { control: true, shift: true }))).toEqual({ type: 'prevTab' })
+    expect(shortcutFor(k('3', { control: true }))).toEqual({ type: 'gotoTab', n: 3 })
+  })
+  it('maps navigation', () => {
+    expect(shortcutFor(k('ArrowLeft', { alt: true }))).toEqual({ type: 'nav', action: 'back' })
+    expect(shortcutFor(k('F5'))).toEqual({ type: 'nav', action: 'reload' })
+    expect(shortcutFor(k('r', { control: true, shift: true }))).toEqual({
+      type: 'nav',
+      action: 'hardReload',
+    })
+    expect(shortcutFor(k('l', { control: true }))).toEqual({ type: 'focusOmnibox' })
+  })
+  it('ignores plain keys, key-ups and the meta key', () => {
+    expect(shortcutFor(k('t'))).toBeNull()
+    expect(shortcutFor({ ...k('t', { control: true }), type: 'keyUp' })).toBeNull()
+    expect(shortcutFor(k('t', { control: true, meta: true }))).toBeNull()
+  })
+})

@@ -1,23 +1,26 @@
 import { join } from 'node:path'
 import {
   Channel,
+  NavAction,
   NavigateRequest,
-  type TabState,
+  TabAction,
   WindowControl,
   type WindowLayout,
 } from '@boogle/protocol'
 import { app, BaseWindow, type IpcMainEvent, ipcMain, session, WebContentsView } from 'electron'
 import { CARD_RADIUS, pageBounds } from './layout'
-import { isLoadable, resolveInput } from './url'
+import type { Command } from './tabs/shortcuts'
+import { TabManager } from './tabs/tab-manager'
+import { resolveInput } from './url'
 
 // Run natively on Wayland when available, X11 otherwise.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 
-const START_URL = 'https://duckduckgo.com'
+const HOME_URL = 'https://duckduckgo.com'
 
 let win: BaseWindow
 let chrome: WebContentsView
-let page: WebContentsView
+let tabs: TabManager
 
 /** Every IPC handler goes through this: only the top frame of the chrome UI may talk to main. */
 function fromChrome(event: IpcMainEvent): boolean {
@@ -31,8 +34,7 @@ function fromChrome(event: IpcMainEvent): boolean {
 function layoutViews(): void {
   const [width = 0, height = 0] = win.getContentSize()
   chrome.setBounds({ x: 0, y: 0, width, height })
-  page.setBounds(pageBounds(width, height, win.isFullScreen()))
-  page.setBorderRadius(win.isFullScreen() || win.isMaximized() ? 0 : CARD_RADIUS)
+  tabs.layout()
 }
 
 function sendLayout(): void {
@@ -40,16 +42,42 @@ function sendLayout(): void {
   chrome.webContents.send(Channel.layout, layout)
 }
 
-function sendState(): void {
-  const wc = page.webContents
-  const state: TabState = {
-    url: wc.getURL(),
-    title: wc.getTitle(),
-    loading: wc.isLoading(),
-    canGoBack: wc.navigationHistory.canGoBack(),
-    canGoForward: wc.navigationHistory.canGoForward(),
+function runCommand(c: Command): void {
+  switch (c.type) {
+    case 'newTab':
+      tabs.create()
+      break
+    case 'closeTab': {
+      const id = tabs.active?.id
+      if (id !== undefined) tabs.close(id)
+      break
+    }
+    case 'reopenTab':
+      tabs.reopen()
+      break
+    case 'nextTab':
+      tabs.step(1)
+      break
+    case 'prevTab':
+      tabs.step(-1)
+      break
+    case 'gotoTab':
+      tabs.goto(c.n)
+      break
+    case 'nav':
+      tabs.nav(c.action, HOME_URL)
+      break
+    case 'focusOmnibox':
+      chrome.webContents.focus()
+      chrome.webContents.send(Channel.focusOmnibox)
+      break
+    case 'fullscreen':
+      win.setFullScreen(!win.isFullScreen())
+      break
+    case 'devtools':
+      tabs.devtools()
+      break
   }
-  chrome.webContents.send(Channel.state, state)
 }
 
 function createWindow(): void {
@@ -74,40 +102,32 @@ function createWindow(): void {
     },
   })
   chrome.setBackgroundColor('#00000000')
-
-  // Page card: untrusted web content. No preload, fully sandboxed.
-  page = new WebContentsView({
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
-  })
-  page.setBackgroundColor('#ffffffff')
-
   win.contentView.addChildView(chrome)
-  win.contentView.addChildView(page)
+
+  tabs = new TabManager({
+    win,
+    bounds: () => {
+      const [w = 0, h = 0] = win.getContentSize()
+      const fullscreen = win.isFullScreen()
+      return { ...pageBounds(w, h, fullscreen), radius: fullscreen ? 0 : CARD_RADIUS }
+    },
+    onChange: (state) => {
+      if (!chrome.webContents.isDestroyed()) chrome.webContents.send(Channel.tabsState, state)
+    },
+    onCommand: (c) => runCommand(c),
+    onBlankActive: () => runCommand({ type: 'focusOmnibox' }),
+  })
 
   // The chrome UI never navigates and never opens windows.
   chrome.webContents.on('will-navigate', (e) => e.preventDefault())
   chrome.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  chrome.webContents.on('before-input-event', (e, input) => tabs.handleInput(e, input, 'chrome'))
 
-  // Pages may only load http(s). Popups load in this view until tabs exist (phase 1).
-  const wc = page.webContents
-  wc.on('will-navigate', (e, url) => {
-    if (!isLoadable(url)) e.preventDefault()
-  })
-  wc.setWindowOpenHandler(({ url }) => {
-    if (isLoadable(url)) void wc.loadURL(url)
-    return { action: 'deny' }
-  })
-  wc.on('did-start-loading', sendState)
-  wc.on('did-stop-loading', sendState)
-  wc.on('did-navigate', sendState)
-  wc.on('did-navigate-in-page', sendState)
-  wc.on('page-title-updated', sendState)
-
-  win.on('resize', layoutViews)
   const onWindowChange = () => {
     layoutViews()
     sendLayout()
   }
+  win.on('resize', layoutViews)
   win.on('maximize', onWindowChange)
   win.on('unmaximize', onWindowChange)
   win.on('enter-full-screen', onWindowChange)
@@ -116,14 +136,14 @@ function createWindow(): void {
 
   chrome.webContents.on('did-finish-load', () => {
     sendLayout()
-    sendState()
+    chrome.webContents.send(Channel.tabsState, tabs.state())
   })
 
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void chrome.webContents.loadURL(devUrl)
   else void chrome.webContents.loadFile(join(import.meta.dirname, '../renderer/index.html'))
-  void wc.loadURL(START_URL)
 
+  tabs.create(HOME_URL)
   layoutViews()
 }
 
@@ -132,7 +152,49 @@ ipcMain.on(Channel.navigate, (event, payload: unknown) => {
   const parsed = NavigateRequest.safeParse(payload)
   if (!parsed.success) return
   const url = resolveInput(parsed.data.url)
-  if (url) void page.webContents.loadURL(url)
+  if (url) tabs.navigate(url)
+})
+
+ipcMain.on(Channel.tabAction, (event, payload: unknown) => {
+  if (!fromChrome(event)) return
+  const parsed = TabAction.safeParse(payload)
+  if (!parsed.success) return
+  const a = parsed.data
+  switch (a.type) {
+    case 'new':
+      tabs.create()
+      break
+    case 'close':
+      tabs.close(a.id)
+      break
+    case 'activate':
+      tabs.activate(a.id)
+      break
+    case 'move':
+      tabs.move(a.id, a.index)
+      break
+    case 'pin':
+      tabs.pin(a.id, a.pinned)
+      break
+    case 'duplicate':
+      tabs.duplicate(a.id)
+      break
+    case 'mute':
+      tabs.mute(a.id, a.muted)
+      break
+    case 'closeOthers':
+      tabs.closeOthers(a.id)
+      break
+    case 'reopen':
+      tabs.reopen()
+      break
+  }
+})
+
+ipcMain.on(Channel.navAction, (event, payload: unknown) => {
+  if (!fromChrome(event)) return
+  const parsed = NavAction.safeParse(payload)
+  if (parsed.success) tabs.nav(parsed.data, HOME_URL)
 })
 
 ipcMain.on(Channel.windowControl, (event, payload: unknown) => {

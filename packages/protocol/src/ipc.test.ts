@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NavigateRequest, TabState } from './ipc'
+import { NavAction, NavigateRequest, TabAction, TabsState } from './ipc'
 
 describe('ipc schemas', () => {
   it('accepts a navigate request', () => {
@@ -10,7 +10,17 @@ describe('ipc schemas', () => {
     expect(NavigateRequest.safeParse({ url: 'x'.repeat(9000) }).success).toBe(false)
     expect(NavigateRequest.safeParse({}).success).toBe(false)
   })
-  it('rejects a tab state with missing fields', () => {
-    expect(TabState.safeParse({ url: 'a' }).success).toBe(false)
+  it('rejects a tabs state with missing fields', () => {
+    expect(TabsState.safeParse({ tabs: [{ id: 1 }] }).success).toBe(false)
+  })
+  it('validates tab actions', () => {
+    expect(TabAction.safeParse({ type: 'move', id: 1, index: 0 }).success).toBe(true)
+    expect(TabAction.safeParse({ type: 'move', id: 1, index: -1 }).success).toBe(false)
+    expect(TabAction.safeParse({ type: 'close' }).success).toBe(false)
+    expect(TabAction.safeParse({ type: 'nope' }).success).toBe(false)
+  })
+  it('validates nav actions', () => {
+    expect(NavAction.safeParse('back').success).toBe(true)
+    expect(NavAction.safeParse('rm -rf').success).toBe(false)
   })
 })

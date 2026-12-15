@@ -1,0 +1,51 @@
+/** Keyboard shortcuts (Chromium's standard set). Pure, so it can be tested without Electron. */
+export type Command =
+  | { type: 'newTab' }
+  | { type: 'closeTab' }
+  | { type: 'reopenTab' }
+  | { type: 'nextTab' }
+  | { type: 'prevTab' }
+  | { type: 'gotoTab'; n: number } // 1-8, or 9 = last
+  | { type: 'nav'; action: 'back' | 'forward' | 'reload' | 'hardReload' }
+  | { type: 'focusOmnibox' }
+  | { type: 'fullscreen' }
+  | { type: 'devtools' }
+
+export interface KeyInput {
+  type: string
+  key: string
+  control: boolean
+  shift: boolean
+  alt: boolean
+  meta: boolean
+}
+
+export function shortcutFor(i: KeyInput): Command | null {
+  if (i.type !== 'keyDown' || i.meta) return null
+  const key = i.key.length === 1 ? i.key.toLowerCase() : i.key
+  if (i.control && !i.alt) {
+    if (key === 't') return i.shift ? { type: 'reopenTab' } : { type: 'newTab' }
+    if (key === 'w' || key === 'F4') return i.shift ? null : { type: 'closeTab' }
+    if (key === 'Tab') return { type: i.shift ? 'prevTab' : 'nextTab' }
+    if (key === 'PageDown' && !i.shift) return { type: 'nextTab' }
+    if (key === 'PageUp' && !i.shift) return { type: 'prevTab' }
+    if (key === 'l') return { type: 'focusOmnibox' }
+    if (key === 'r') return { type: 'nav', action: i.shift ? 'hardReload' : 'reload' }
+    if (key === 'F5') return { type: 'nav', action: 'hardReload' }
+    if (/^[1-9]$/.test(key) && !i.shift) return { type: 'gotoTab', n: Number(key) }
+    return null
+  }
+  if (i.alt && !i.control && !i.shift) {
+    if (key === 'ArrowLeft') return { type: 'nav', action: 'back' }
+    if (key === 'ArrowRight') return { type: 'nav', action: 'forward' }
+    if (key === 'd') return { type: 'focusOmnibox' }
+    return null
+  }
+  if (!i.control && !i.alt) {
+    if (key === 'F5') return { type: 'nav', action: 'reload' }
+    if (key === 'F11') return { type: 'fullscreen' }
+    if (key === 'F12') return { type: 'devtools' }
+    if (key === 'F6') return { type: 'focusOmnibox' }
+  }
+  return null
+}

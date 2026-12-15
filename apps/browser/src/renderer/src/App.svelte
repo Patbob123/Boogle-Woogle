@@ -1,74 +1,50 @@
 <script lang="ts">
-import type { TabState, WindowLayout } from '@boogle/protocol'
+import type { TabsState, WindowLayout } from '@boogle/protocol'
+import Omnibox from './Omnibox.svelte'
+import TabStrip from './TabStrip.svelte'
 
-let tab = $state<TabState>({
-  url: '',
-  title: '',
-  loading: false,
+let tabsState = $state<TabsState>({
+  tabs: [],
+  activeId: null,
   canGoBack: false,
   canGoForward: false,
 })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false })
-let draft = $state('')
-let editing = $state(false)
+let omnibox = $state<{ focus(): void }>()
+
+const active = $derived(tabsState.tabs.find((t) => t.id === tabsState.activeId))
 
 $effect(() => {
-  const offState = window.boogle.onState((s) => {
-    tab = s
-  })
-  const offLayout = window.boogle.onLayout((l) => {
-    layout = l
-  })
+  const offs = [
+    window.boogle.onTabs((s) => (tabsState = s)),
+    window.boogle.onLayout((l) => (layout = l)),
+    window.boogle.onFocusOmnibox(() => omnibox?.focus()),
+  ]
   return () => {
-    offState()
-    offLayout()
+    for (const off of offs) off()
   }
 })
 
-const shown = $derived(editing ? draft : tab.url)
-
-function submit(e: SubmitEvent) {
-  e.preventDefault()
-  if (draft.trim()) window.boogle.navigate({ url: draft })
-  editing = false
-  ;(document.activeElement as HTMLElement | null)?.blur()
-}
+const nav = window.boogle.navAction
 </script>
 
 <div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized}>
   <header class="top">
     <div class="controls">
-      <button class="dot close" aria-label="Close" onclick={() => window.boogle.windowControl('close')}></button>
+      <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
       <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
       <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
     </div>
-    <div class="tabs">
-      <div class="tab active" title={tab.title}>
-        <span class="tab-title">{tab.title || 'New tab'}</span>
-      </div>
-    </div>
+    <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} />
   </header>
   <div class="toolbar">
-    <form class="omnibox" onsubmit={submit}>
-      <input
-        type="text"
-        spellcheck="false"
-        autocomplete="off"
-        placeholder="Search or enter address"
-        value={shown}
-        oninput={(e) => {
-          draft = e.currentTarget.value
-        }}
-        onfocus={(e) => {
-          draft = tab.url
-          editing = true
-          e.currentTarget.select()
-        }}
-        onblur={() => {
-          editing = false
-        }}
-      />
-    </form>
+    <div class="nav">
+      <button aria-label="Back" disabled={!tabsState.canGoBack} onclick={() => nav('back')}>‹</button>
+      <button aria-label="Forward" disabled={!tabsState.canGoForward} onclick={() => nav('forward')}>›</button>
+      <button aria-label={active?.loading ? 'Stop' : 'Reload'} onclick={() => nav(active?.loading ? 'stop' : 'reload')}>{active?.loading ? '✕' : '⟳'}</button>
+    </div>
+    <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
+    <div class="nav spacer"></div>
   </div>
 </div>
 
@@ -96,14 +72,10 @@ function submit(e: SubmitEvent) {
     padding: 0 12px;
     -webkit-app-region: drag;
   }
-  .controls,
-  .tabs,
-  .omnibox {
-    -webkit-app-region: no-drag;
-  }
   .controls {
     display: flex;
     gap: 8px;
+    -webkit-app-region: no-drag;
   }
   .dot {
     width: 12px;
@@ -112,65 +84,34 @@ function submit(e: SubmitEvent) {
     border: 0;
     padding: 0;
     background: var(--surface-hover);
-    cursor: pointer;
   }
-  .dot.close:hover {
-    background: #ff5f57;
-  }
-  .dot.min:hover {
-    background: #febc2e;
-  }
-  .dot.max:hover {
-    background: #28c840;
-  }
-  .tabs {
-    display: flex;
-    gap: 6px;
-    min-width: 0;
-  }
-  .tab {
-    height: 28px;
-    max-width: 220px;
-    padding: 0 14px;
-    display: flex;
-    align-items: center;
-    border-radius: var(--radius-pill);
-    color: var(--text-muted);
-  }
-  .tab.active {
-    background: var(--surface-hover);
-    color: var(--text);
-  }
-  .tab-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .dot.close:hover { background: #ff5f57; }
+  .dot.min:hover { background: #febc2e; }
+  .dot.max:hover { background: #28c840; }
   .toolbar {
     height: 36px;
     display: flex;
-    justify-content: center;
     align-items: center;
+    gap: 10px;
     padding: 0 12px;
   }
-  .omnibox {
-    width: min(640px, 100%);
+  .nav {
+    display: flex;
+    gap: 2px;
+    width: 96px;
   }
-  .omnibox input {
-    width: 100%;
-    box-sizing: border-box;
+  .nav button {
+    width: 28px;
     height: 28px;
-    padding: 0 16px;
-    border: 1px solid var(--border);
+    padding: 0;
+    border: 0;
     border-radius: var(--radius-pill);
-    background: var(--surface);
+    background: none;
     color: var(--text);
-    font: inherit;
-    outline: none;
-    user-select: text;
-    transition: border-color 0.12s;
+    font-size: 17px;
+    line-height: 1;
   }
-  .omnibox input:focus {
-    border-color: var(--accent);
-  }
+  .nav button:hover:not(:disabled) { background: var(--surface-hover); }
+  .nav button:disabled { color: var(--text-muted); opacity: 0.4; }
+  .toolbar :global(.omnibox) { margin: 0 auto; }
 </style>

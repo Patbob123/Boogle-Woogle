@@ -1,20 +1,22 @@
-import { type BoogleApi, Channel, type TabState, type WindowLayout } from '@boogle/protocol'
+import { type BoogleApi, Channel, type TabsState, type WindowLayout } from '@boogle/protocol'
 import { contextBridge, ipcRenderer } from 'electron'
+
+/** Subscribe to a main -> chrome channel; returns the unsubscribe function. */
+function listen<T>(channel: string, cb: (value: T) => void): () => void {
+  const handler = (_e: unknown, value: T) => cb(value)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
 
 // Only the chrome UI gets this preload. It exposes a small typed API and nothing else.
 const api: BoogleApi = {
   navigate: (req) => ipcRenderer.send(Channel.navigate, req),
+  tabAction: (action) => ipcRenderer.send(Channel.tabAction, action),
+  navAction: (action) => ipcRenderer.send(Channel.navAction, action),
   windowControl: (action) => ipcRenderer.send(Channel.windowControl, action),
-  onState: (cb) => {
-    const handler = (_e: unknown, state: TabState) => cb(state)
-    ipcRenderer.on(Channel.state, handler)
-    return () => ipcRenderer.removeListener(Channel.state, handler)
-  },
-  onLayout: (cb) => {
-    const handler = (_e: unknown, layout: WindowLayout) => cb(layout)
-    ipcRenderer.on(Channel.layout, handler)
-    return () => ipcRenderer.removeListener(Channel.layout, handler)
-  },
+  onTabs: (cb) => listen<TabsState>(Channel.tabsState, cb),
+  onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
+  onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
 
 contextBridge.exposeInMainWorld('boogle', api)

@@ -3,7 +3,10 @@ import { z } from 'zod'
 /** Channel names for chrome UI <-> main process IPC. The only place they are defined. */
 export const Channel = {
   navigate: 'tab:navigate',
-  state: 'tab:state',
+  tabsState: 'tabs:state',
+  tabAction: 'tabs:action',
+  navAction: 'nav:action',
+  focusOmnibox: 'ui:focus-omnibox',
   windowControl: 'window:control',
   layout: 'window:layout',
 } as const
@@ -20,19 +23,50 @@ export type WindowControl = z.infer<typeof WindowControl>
 export const WindowLayout = z.object({ fullscreen: z.boolean(), maximized: z.boolean() })
 export type WindowLayout = z.infer<typeof WindowLayout>
 
-export const TabState = z.object({
-  url: z.string(),
+export const TabInfo = z.object({
+  id: z.number().int(),
   title: z.string(),
+  url: z.string(),
+  favicon: z.string().nullable(),
   loading: z.boolean(),
+  audible: z.boolean(),
+  muted: z.boolean(),
+  pinned: z.boolean(),
+})
+export type TabInfo = z.infer<typeof TabInfo>
+
+/** Everything the chrome UI needs to draw the tab strip and the toolbar. */
+export const TabsState = z.object({
+  tabs: z.array(TabInfo),
+  activeId: z.number().int().nullable(),
   canGoBack: z.boolean(),
   canGoForward: z.boolean(),
 })
-export type TabState = z.infer<typeof TabState>
+export type TabsState = z.infer<typeof TabsState>
+
+export const TabAction = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('new') }),
+  z.object({ type: z.literal('close'), id: z.number().int() }),
+  z.object({ type: z.literal('activate'), id: z.number().int() }),
+  z.object({ type: z.literal('move'), id: z.number().int(), index: z.number().int().min(0) }),
+  z.object({ type: z.literal('pin'), id: z.number().int(), pinned: z.boolean() }),
+  z.object({ type: z.literal('duplicate'), id: z.number().int() }),
+  z.object({ type: z.literal('mute'), id: z.number().int(), muted: z.boolean() }),
+  z.object({ type: z.literal('closeOthers'), id: z.number().int() }),
+  z.object({ type: z.literal('reopen') }),
+])
+export type TabAction = z.infer<typeof TabAction>
+
+export const NavAction = z.enum(['back', 'forward', 'reload', 'hardReload', 'stop', 'home'])
+export type NavAction = z.infer<typeof NavAction>
 
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
+  tabAction(action: TabAction): void
+  navAction(action: NavAction): void
   windowControl(action: WindowControl): void
   onLayout(cb: (layout: WindowLayout) => void): () => void
-  onState(cb: (state: TabState) => void): () => void
+  onTabs(cb: (state: TabsState) => void): () => void
+  onFocusOmnibox(cb: () => void): () => void
 }
