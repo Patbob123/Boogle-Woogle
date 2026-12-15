@@ -1,0 +1,25 @@
+# Claude / planning files (keep untracked)
+CLAUDE.md
+CLAUDE.local.md
+PLAN.md
+.claude/
+
+# deps and build output
+node_modules/
+dist/
+out/
+release/
+*.AppImage
+.vite/
+
+# test output
+coverage/
+test-results/
+playwright-report/
+
+# env and local data
+.env
+.env.*
+*.sqlite
+*.sqlite-journal
+*.log

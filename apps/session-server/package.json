@@ -1,0 +1,17 @@
+{
+  "name": "session-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.ts",
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@boogle/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
+  }
+}

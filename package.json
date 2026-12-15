@@ -1,0 +1,17 @@
+{
+  "name": "bwoogle",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "test:e2e": "pnpm --filter boogle test:e2e",
+    "check": "biome check .",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
