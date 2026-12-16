@@ -7,6 +7,8 @@ import {
   HistoryGo,
   NavAction,
   NavigateRequest,
+  PermissionAnswer,
+  SitePermissionReset,
   SuggestRequest,
   TabAction,
   WindowControl,
@@ -15,6 +17,7 @@ import { app, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, session } fro
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
+import { attachPermissions } from './net/permissions'
 import { openProfile, type Profile } from './profile'
 import { type SavedWindow, SessionStore } from './profile/session'
 import { NEWTAB_URL, resolveInput } from './url'
@@ -115,6 +118,9 @@ handle(Channel.historyGo, HistoryGo, (w, go) => w.tabs.goToHistory(go.index))
 handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
 handle(Channel.bookmarkToggle, z.undefined(), (w) => w.toggleBookmark())
 handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
+handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
+handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
+ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
 handle(Channel.windowControl, WindowControl, (w, action) => {
@@ -153,6 +159,13 @@ app.whenReady().then(() => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
   downloads.attach(ses)
+  attachPermissions(ses, profile.permissions, (wc, origin, kinds) => {
+    for (const w of windows) {
+      const tabId = w.tabs.idOf(wc)
+      if (tabId !== undefined) return w.prompts.ask(tabId, origin, kinds)
+    }
+    return Promise.resolve(false)
+  })
   handleInternalScheme(ses, profile)
   saved = new SessionStore(profile.db, () => [...windows].flatMap((w) => w.tabs.snapshot() ?? []))
   const last = profile.settings.get().restoreSession ? saved.load() : []

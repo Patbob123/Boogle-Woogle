@@ -334,3 +334,46 @@ for (const how of ['quit', 'crash'] as const) {
     }
   })
 }
+
+test('a permission request waits for an answer, is remembered and can be reset', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(
+      '<title>asking</title><script>Notification.requestPermission().then(r => document.title = "got " + r)</script>',
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tab = ui.getByRole('tab').first()
+    await go(ui, `http://127.0.0.1:${port}/`)
+    const prompt = ui.getByRole('alertdialog')
+    await expect(prompt).toContainText('Notifications')
+    await expect(tab).toContainText('asking')
+    await prompt.getByRole('button', { name: 'Block' }).click()
+    await expect(prompt).toHaveCount(0)
+    await expect(tab).toContainText('got denied')
+
+    await ui.getByLabel('Reload').click()
+    await expect(tab).toContainText('got denied')
+    await expect(prompt).toHaveCount(0)
+
+    await ui.getByLabel('Site information').click()
+    await expect(ui.getByText('Notifications: blocked')).toBeVisible()
+    await ui.getByRole('button', { name: 'Reset' }).click()
+    await expect(ui.getByText('No permissions granted or blocked.')).toBeVisible()
+    await ui.keyboard.press('Escape')
+
+    await ui.getByLabel('Reload').click()
+    await expect(prompt).toBeVisible()
+    await prompt.getByRole('button', { name: 'Allow' }).click()
+    await expect(tab).toContainText('got granted')
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

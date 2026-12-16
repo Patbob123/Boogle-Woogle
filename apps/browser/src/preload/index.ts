@@ -4,6 +4,7 @@ import {
   Channel,
   type DownloadInfo,
   type FindResult,
+  type PermissionPrompt,
   type TabsState,
   type WindowLayout,
 } from '@boogle/protocol'
@@ -30,6 +31,10 @@ const api: BoogleApi = {
   toggleBookmark: () => ipcRenderer.send(Channel.bookmarkToggle),
   openBookmark: (req) => ipcRenderer.send(Channel.bookmarkOpen, req),
   suggest: (req) => ipcRenderer.invoke(Channel.suggest, req),
+  onPermissionPrompt: (cb) => listen<PermissionPrompt | null>(Channel.permissionPrompt, cb),
+  answerPermission: (a) => ipcRenderer.send(Channel.permissionAnswer, a),
+  getSiteInfo: () => ipcRenderer.invoke(Channel.siteInfo),
+  resetSitePermission: (req) => ipcRenderer.send(Channel.sitePermissionReset, req),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

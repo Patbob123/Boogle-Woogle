@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { PermissionStore } from '../net/permissions'
 import { ZoomStore } from '../tabs/zoom'
 import { BookmarkStore } from './bookmarks'
 import { type Db, openDb } from './db'
@@ -12,6 +13,7 @@ export interface Profile {
   bookmarks: BookmarkStore
   settings: SettingsStore
   zoom: ZoomStore
+  permissions: PermissionStore
 }
 
 /** `onChange` runs when something the chrome UI shows (settings, bookmarks) has changed. */
@@ -22,6 +24,7 @@ export function openProfile(dir: string, onChange: () => void): Profile {
     history: new HistoryStore(db),
     bookmarks: new BookmarkStore(db, onChange),
     settings: new SettingsStore(db, onChange),
+    permissions: new PermissionStore(db),
     zoom: new ZoomStore(db, join(dir, 'zoom.json')),
   }
 }

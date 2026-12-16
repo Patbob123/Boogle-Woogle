@@ -6,7 +6,7 @@ import type {
   TabInfo,
   TabsState,
 } from '@boogle/protocol'
-import { type BaseWindow, type Input, WebContentsView } from 'electron'
+import { type BaseWindow, type Input, type WebContents, WebContentsView } from 'electron'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { Bounds } from '../layout'
@@ -79,6 +79,8 @@ export interface TabManagerOptions {
   onFindResult: (result: FindResult) => void
   onCommand: (command: Command, source: 'page' | 'chrome') => void
   onBlankActive: () => void
+  /** A tab navigated to another document, or closed. */
+  onTabReset: (id: number) => void
 }
 
 /**
@@ -96,6 +98,10 @@ export class TabManager {
 
   get active(): Tab | undefined {
     return this.tabs.find((t) => t.id === this.activeId)
+  }
+
+  idOf(wc: WebContents): number | undefined {
+    return this.tabs.find((t) => t.view.webContents === wc)?.id
   }
 
   state(): TabsState {
@@ -192,6 +198,7 @@ export class TabManager {
       if (this.closed.length > MAX_CLOSED) this.closed.shift()
     }
     this.tabs.splice(i, 1)
+    this.o.onTabReset(id)
     if (this.activeId === id) {
       this.o.win.contentView.removeChildView(tab.view)
       this.activeId = null
@@ -384,6 +391,7 @@ export class TabManager {
     wc.on('did-navigate', (_e, url, status) => {
       if (isLoadable(url) && status < 400) this.o.history?.add(url)
       tab.favicon = null
+      this.o.onTabReset(tab.id)
       this.applyRememberedZoom(tab)
       changed()
     })

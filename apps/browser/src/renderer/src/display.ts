@@ -1,3 +1,14 @@
+import type { PermissionKind } from '@boogle/protocol'
+
+export const PERMISSION_LABELS: Record<PermissionKind, string> = {
+  camera: 'Camera',
+  microphone: 'Microphone',
+  geolocation: 'Location',
+  notifications: 'Notifications',
+  clipboard: 'Read the clipboard',
+  fullscreen: 'Full screen',
+}
+
 export interface UrlDisplay {
   kind: 'empty' | 'secure' | 'insecure' | 'other'
   /** The part to emphasise (the domain). */

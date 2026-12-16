@@ -4,12 +4,15 @@ import {
   Channel,
   type DownloadInfo,
   type FindAction,
+  type SiteInfo,
+  type SitePermissionReset,
   type Suggestion,
   type SuggestRequest,
   type WindowLayout,
 } from '@boogle/protocol'
 import { BaseWindow, Menu, net, type WebContents, WebContentsView } from 'electron'
-import { CARD_RADIUS, pageBounds } from './layout'
+import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
+import { originOf, PromptQueue } from './net/permissions'
 import type { Profile } from './profile'
 import type { SavedWindow } from './profile/session'
 import { engineSuggestions, localSuggestions } from './suggest'
@@ -33,6 +36,8 @@ export class BrowserWindowController {
   readonly win: BaseWindow
   readonly chrome: WebContentsView
   readonly tabs: TabManager
+  readonly prompts: PromptQueue
+  private shownPrompt: number | null = null
 
   constructor(
     private readonly deps: WindowDeps,
@@ -61,6 +66,7 @@ export class BrowserWindowController {
     this.chrome.setBackgroundColor('#00000000')
     this.win.contentView.addChildView(this.chrome)
 
+    this.prompts = new PromptQueue(deps.profile.permissions, () => this.syncPrompt())
     this.tabs = new TabManager({
       win: this.win,
       zoom: deps.profile.zoom,
@@ -70,13 +76,17 @@ export class BrowserWindowController {
       bounds: () => {
         const [w = 0, h = 0] = this.win.getContentSize()
         const fullscreen = this.win.isFullScreen()
-        const bar = deps.profile.settings.get().showBookmarksBar
-        return { ...pageBounds(w, h, fullscreen, bar), radius: fullscreen ? 0 : CARD_RADIUS }
+        const extra =
+          (deps.profile.settings.get().showBookmarksBar ? BOOKMARKS_BAR_HEIGHT : 0) +
+          (this.shownPrompt !== null ? PROMPT_HEIGHT : 0)
+        return { ...pageBounds(w, h, fullscreen, extra), radius: fullscreen ? 0 : CARD_RADIUS }
       },
       onChange: (state) => {
         this.send(Channel.tabsState, state)
         deps.onTabsChanged()
+        this.syncPrompt()
       },
+      onTabReset: (id) => this.prompts.drop(id),
       onFindResult: (r) => this.send(Channel.findResult, r),
       onCommand: (c) => this.runCommand(c),
       onBlankActive: () => this.runCommand({ type: 'focusOmnibox' }),
@@ -117,6 +127,24 @@ export class BrowserWindowController {
     if (restore) this.tabs.restore(restore)
     else this.tabs.create()
     this.layoutViews()
+  }
+
+  /** Show the active tab's permission prompt, if it has one, and make room for it. */
+  private syncPrompt(): void {
+    const prompt = this.prompts.current(this.tabs.active?.id ?? null)
+    if ((prompt?.id ?? null) === this.shownPrompt) return
+    this.shownPrompt = prompt?.id ?? null
+    this.send(Channel.permissionPrompt, prompt)
+    this.tabs.layout()
+  }
+
+  siteInfo(): SiteInfo | null {
+    const origin = originOf(this.tabs.active?.displayUrl ?? '')
+    return origin ? { origin, permissions: this.deps.profile.permissions.forOrigin(origin) } : null
+  }
+
+  resetSitePermission(req: SitePermissionReset): void {
+    this.deps.profile.permissions.reset(req.origin, req.kind)
   }
 
   /** Is this IPC message from the top frame of this window's chrome UI? */

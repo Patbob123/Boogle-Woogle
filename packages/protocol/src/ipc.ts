@@ -22,6 +22,10 @@ export const Channel = {
   bookmarkToggle: 'bookmarks:toggle',
   bookmarkOpen: 'bookmarks:open',
   suggest: 'omnibox:suggest',
+  permissionPrompt: 'permission:prompt',
+  permissionAnswer: 'permission:answer',
+  siteInfo: 'site:info',
+  sitePermissionReset: 'site:permission-reset',
 } as const
 
 export const NavigateRequest = z.object({
@@ -154,6 +158,39 @@ export const Suggestion = z.object({
 })
 export type Suggestion = z.infer<typeof Suggestion>
 
+export const PermissionKind = z.enum([
+  'camera',
+  'microphone',
+  'geolocation',
+  'notifications',
+  'clipboard',
+  'fullscreen',
+])
+export type PermissionKind = z.infer<typeof PermissionKind>
+
+export const PermissionPrompt = z.object({
+  id: z.number().int(),
+  origin: z.string(),
+  kinds: z.array(PermissionKind),
+})
+export type PermissionPrompt = z.infer<typeof PermissionPrompt>
+
+export const PermissionAnswer = z.object({
+  id: z.number().int(),
+  answer: z.enum(['allow', 'block', 'dismiss']),
+})
+export type PermissionAnswer = z.infer<typeof PermissionAnswer>
+
+/** What the site-info popover shows for the active tab. */
+export const SiteInfo = z.object({
+  origin: z.string(),
+  permissions: z.array(z.object({ kind: PermissionKind, allow: z.boolean() })),
+})
+export type SiteInfo = z.infer<typeof SiteInfo>
+
+export const SitePermissionReset = z.object({ origin: z.string().max(2048), kind: PermissionKind })
+export type SitePermissionReset = z.infer<typeof SitePermissionReset>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -166,6 +203,10 @@ export interface BoogleApi {
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
   appMenu(): void
+  onPermissionPrompt(cb: (prompt: PermissionPrompt | null) => void): () => void
+  answerPermission(a: PermissionAnswer): void
+  getSiteInfo(): Promise<SiteInfo | null>
+  resetSitePermission(req: SitePermissionReset): void
   suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
   toggleBookmark(): void

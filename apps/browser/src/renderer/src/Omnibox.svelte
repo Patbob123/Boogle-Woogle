@@ -102,7 +102,17 @@ function submit(e: SubmitEvent) {
 </script>
 
 <form class="omnibox" class:editing onsubmit={submit}>
-  <span class="status" class:warn={shown.kind === 'insecure'}>
+  <button
+    type="button"
+    class="status"
+    class:warn={shown.kind === 'insecure'}
+    aria-label="Site information"
+    disabled={shown.kind !== 'secure' && shown.kind !== 'insecure'}
+    onclick={(e) => {
+      e.stopPropagation()
+      ui.popover = ui.popover === 'siteinfo' ? null : 'siteinfo'
+    }}
+  >
     {#if shown.kind === 'secure'}
       <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Secure"><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z" fill="currentColor" /></svg>
     {:else if shown.kind === 'insecure'}
@@ -110,7 +120,7 @@ function submit(e: SubmitEvent) {
     {:else}
       <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Search"><path d="M7 2a5 5 0 1 0 3 9l3.3 3.3 1-1L11 10A5 5 0 0 0 7 2zm0 1.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z" fill="currentColor" /></svg>
     {/if}
-  </span>
+  </button>
   {#if editing}
     <input
       bind:this={input}
@@ -236,6 +246,10 @@ function submit(e: SubmitEvent) {
     border-color: var(--accent);
   }
   .status {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
     display: flex;
     align-items: center;
     color: var(--text-muted);

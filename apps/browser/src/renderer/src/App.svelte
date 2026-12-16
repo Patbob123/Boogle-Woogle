@@ -3,12 +3,15 @@ import type {
   BookmarksBar,
   DownloadInfo,
   HistoryEntry,
+  PermissionPrompt,
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
 import Downloads from './Downloads.svelte'
+import { PERMISSION_LABELS } from './display'
 import FindBar from './FindBar.svelte'
 import Omnibox from './Omnibox.svelte'
+import SiteInfo from './SiteInfo.svelte'
 import TabStrip from './TabStrip.svelte'
 import { ui } from './ui.svelte'
 
@@ -21,6 +24,7 @@ let tabsState = $state<TabsState>({
 })
 let bar = $state<BookmarksBar>({ visible: false, items: [] })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false })
+let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
 let omnibox = $state<{ focus(): void }>()
 
@@ -36,6 +40,9 @@ $effect(() => {
     }),
     window.boogle.onDownloads((d) => {
       downloads = d
+    }),
+    window.boogle.onPermissionPrompt((p) => {
+      prompt = p
     }),
     window.boogle.onBookmarks((b) => {
       bar = b
@@ -145,6 +152,16 @@ $effect(() => {
       {/each}
     </div>
   {/if}
+  {#if prompt}
+    {@const p = prompt}
+    <div class="prompt" role="alertdialog" aria-label="Permission request">
+      <span><b>{p.origin.replace(/^https:\/\//, '')}</b> wants to use: {p.kinds.map((k) => PERMISSION_LABELS[k]).join(', ')}</span>
+      <button onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'allow' })}>Allow</button>
+      <button onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'block' })}>Block</button>
+      <button aria-label="Not now" onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'dismiss' })}>×</button>
+    </div>
+  {/if}
+  <SiteInfo />
   {#if ui.popover === 'history' && hist}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="hist" onclick={(e) => e.stopPropagation()}>
@@ -228,6 +245,41 @@ $effect(() => {
     background: none;
     color: var(--text);
     font-size: 17px;
+  }
+  .prompt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    margin: 0 8px 8px;
+    padding: 0 6px 0 14px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    font-size: 12px;
+  }
+  .prompt span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .prompt b {
+    font-weight: 500;
+  }
+  .prompt button {
+    height: 22px;
+    min-width: 22px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .prompt button:hover {
+    background: var(--surface-hover);
   }
   .star.on {
     color: var(--accent);
