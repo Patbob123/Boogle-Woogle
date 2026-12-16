@@ -6,11 +6,12 @@ import {
   type WebContents,
 } from 'electron'
 import { buildMenuModel, type MenuEntry } from './context-menu-model'
-import { isLoadable, searchUrl } from './url'
+import { isLoadable } from './url'
 
 export interface MenuDeps {
   win: BaseWindow
   openTab(url: string, activate: boolean): void
+  searchUrl(query: string): string
 }
 
 /** Native context menu for a page: link, image, selection, editable and page variants. */
@@ -51,7 +52,7 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
         wc.selectAll()
         break
       case 'search':
-        deps.openTab(searchUrl(arg), true)
+        deps.openTab(deps.searchUrl(arg), true)
         break
       case 'spell':
         wc.replaceMisspelling(arg)

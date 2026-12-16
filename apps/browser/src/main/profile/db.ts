@@ -1,0 +1,41 @@
+import { DatabaseSync } from 'node:sqlite'
+
+export type Db = DatabaseSync
+
+/** One entry per schema version. Only ever append; never edit a released migration. */
+const MIGRATIONS = [
+  `
+  CREATE TABLE visits (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    visited_at INTEGER NOT NULL
+  );
+  CREATE INDEX visits_url ON visits(url);
+  CREATE INDEX visits_time ON visits(visited_at);
+  CREATE TABLE bookmarks (
+    id INTEGER PRIMARY KEY,
+    parent INTEGER REFERENCES bookmarks(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    url TEXT
+  );
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE zoom (host TEXT PRIMARY KEY, level REAL NOT NULL);
+  CREATE TABLE permissions (
+    origin TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    allow INTEGER NOT NULL,
+    PRIMARY KEY (origin, permission)
+  );
+  `,
+]
+
+export function openDb(file: string): Db {
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;')
+  const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  for (let v = user_version; v < MIGRATIONS.length; v++) {
+    db.exec(`BEGIN; ${MIGRATIONS[v]}; PRAGMA user_version = ${v + 1}; COMMIT;`)
+  }
+  return db
+}

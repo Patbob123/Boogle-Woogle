@@ -1,6 +1,17 @@
-const SEARCH_URL = 'https://duckduckgo.com/?q='
+import type { SearchEngineId } from '@boogle/protocol'
 
-/** The built-in new tab page (served by the boogle:// scheme handler). The only internal URL tabs may load. */
+export const SEARCH_ENGINES: Record<
+  SearchEngineId,
+  { name: string; action: string; param: string }
+> = {
+  duckduckgo: { name: 'DuckDuckGo', action: 'https://duckduckgo.com/', param: 'q' },
+  google: { name: 'Google', action: 'https://www.google.com/search', param: 'q' },
+  brave: { name: 'Brave Search', action: 'https://search.brave.com/search', param: 'q' },
+  startpage: { name: 'Startpage', action: 'https://www.startpage.com/do/search', param: 'query' },
+  bing: { name: 'Bing', action: 'https://www.bing.com/search', param: 'q' },
+}
+
+/** The built-in new tab page (served by the boogle:// scheme handler). */
 export const NEWTAB_URL = 'boogle://newtab'
 
 /** Chromium reports standard-scheme URLs with a trailing slash, so accept both spellings. */
@@ -8,13 +19,26 @@ export function isNewTab(url: string): boolean {
   return url === NEWTAB_URL || url === `${NEWTAB_URL}/`
 }
 
-export function searchUrl(query: string): string {
-  return SEARCH_URL + encodeURIComponent(query)
+export function searchUrl(query: string, engine: SearchEngineId = 'duckduckgo'): string {
+  const e = SEARCH_ENGINES[engine]
+  return `${e.action}?${e.param}=${encodeURIComponent(query)}`
 }
 
-/** Can a tab be navigated here? Web pages and the new tab page. */
+const INTERNAL_HOSTS = new Set(['newtab', 'history', 'settings'])
+
+/** One of boogle's own pages (not the error page, which only main may open). */
+export function isInternalPage(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'boogle:' && INTERNAL_HOSTS.has(u.host)
+  } catch {
+    return false
+  }
+}
+
+/** Can a tab be navigated here? Web pages and boogle's own pages. */
 export function isTabUrl(url: string): boolean {
-  return isNewTab(url) || isLoadable(url)
+  return isInternalPage(url) || isLoadable(url)
 }
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
 
@@ -32,9 +56,10 @@ export function isLoadable(url: string): boolean {
  * Full http(s) URLs pass through, bare hosts get https://, anything else becomes a search.
  * Returns null for URLs with a scheme we refuse (javascript:, file: ...).
  */
-export function resolveInput(raw: string): string | null {
+export function resolveInput(raw: string, engine: SearchEngineId = 'duckduckgo'): string | null {
   const input = raw.trim()
   if (!input) return null
+  if (isInternalPage(input)) return input
   if (
     /^[a-z][a-z0-9+.-]*:\/\//i.test(input) ||
     /^(javascript|data|file|blob|about|vbscript):/i.test(input)
@@ -51,5 +76,5 @@ export function resolveInput(raw: string): string | null {
       /* fall through to search */
     }
   }
-  return searchUrl(input)
+  return searchUrl(input, engine)
 }

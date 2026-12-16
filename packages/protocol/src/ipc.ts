@@ -17,6 +17,7 @@ export const Channel = {
   historyGo: 'nav:history-go',
   windowControl: 'window:control',
   layout: 'window:layout',
+  appMenu: 'ui:app-menu',
 } as const
 
 export const NavigateRequest = z.object({
@@ -133,6 +134,7 @@ export interface BoogleApi {
   onFocusOmnibox(cb: () => void): () => void
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
+  appMenu(): void
   downloadAction(action: DownloadAction): void
   findAction(action: FindAction): void
   onFindResult(cb: (result: FindResult) => void): () => void

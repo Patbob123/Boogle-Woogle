@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import {
   Channel,
   DownloadAction,
@@ -14,7 +13,7 @@ import { app, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, session } fro
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
-import { ZoomStore } from './tabs/zoom'
+import { openProfile, type Profile } from './profile'
 import { NEWTAB_URL, resolveInput } from './url'
 import { BrowserWindowController } from './window'
 
@@ -24,7 +23,7 @@ registerInternalScheme()
 
 const windows = new Set<BrowserWindowController>()
 let downloads: DownloadManager
-let zoom: ZoomStore
+let profile: Profile
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
 function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController | undefined {
@@ -34,7 +33,7 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
 
 function openWindow(): void {
   const w = new BrowserWindowController({
-    zoom,
+    profile,
     downloads: () => downloads.list(),
     newWindow: openWindow,
     onClosed: (closed) => {
@@ -60,7 +59,7 @@ function handle<T>(
 }
 
 handle(Channel.navigate, NavigateRequest, (w, req) => {
-  const url = resolveInput(req.url)
+  const url = resolveInput(req.url, profile.settings.get().searchEngine)
   if (url) w.tabs.navigate(url)
 })
 
@@ -101,6 +100,7 @@ handle(Channel.navAction, NavAction, (w, a) => w.tabs.nav(a, NEWTAB_URL))
 handle(Channel.findAction, FindAction, (w, a) => w.find(a))
 handle(Channel.historyGo, HistoryGo, (w, go) => w.tabs.goToHistory(go.index))
 handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
+handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
 handle(Channel.windowControl, WindowControl, (w, action) => {
   if (action === 'minimize') w.win.minimize()
@@ -119,12 +119,12 @@ app.whenReady().then(() => {
   const ses = session.defaultSession
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
 
-  zoom = new ZoomStore(join(app.getPath('userData'), 'zoom.json'))
+  profile = openProfile(app.getPath('userData'), () => {})
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
   downloads.attach(ses)
-  handleInternalScheme()
+  handleInternalScheme(ses, profile)
   openWindow()
 })
 
@@ -134,5 +134,4 @@ app.on('certificate-error', (event, _wc, _url, _error, _cert, callback) => {
   callback(false)
 })
 
-app.on('before-quit', () => zoom?.flush())
 app.on('window-all-closed', () => app.quit())

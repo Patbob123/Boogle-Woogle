@@ -24,6 +24,7 @@ const api: BoogleApi = {
   onTabs: (cb) => listen<TabsState>(Channel.tabsState, cb),
   onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
   setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
+  appMenu: () => ipcRenderer.send(Channel.appMenu),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

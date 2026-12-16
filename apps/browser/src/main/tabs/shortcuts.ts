@@ -13,6 +13,7 @@ export type Command =
   | { type: 'find' }
   | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
   | { type: 'newWindow' }
+  | { type: 'openPage'; url: string }
 
 export interface KeyInput {
   type: string
@@ -33,6 +34,8 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'PageDown' && !i.shift) return { type: 'nextTab' }
     if (key === 'PageUp' && !i.shift) return { type: 'prevTab' }
     if (key === 'l') return { type: 'focusOmnibox' }
+    if (key === 'h' && !i.shift) return { type: 'openPage', url: 'boogle://history' }
+    if (key === ',') return { type: 'openPage', url: 'boogle://settings' }
     if (key === 'f' && !i.shift) return { type: 'find' }
     if (key === 'n' && !i.shift) return { type: 'newWindow' }
     if (key === '=' || key === '+') return { type: 'zoom', action: 'in' }

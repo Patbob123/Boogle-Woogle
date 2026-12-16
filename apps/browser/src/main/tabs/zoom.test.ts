@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { openDb } from '../profile/db'
 import { factorToLevel, levelToPercent, stepZoom, ZoomStore, zoomHost } from './zoom'
 
 describe('stepZoom', () => {
@@ -29,29 +30,34 @@ describe('zoomHost', () => {
 })
 
 describe('ZoomStore', () => {
-  it('remembers levels across restarts and drops resets', () => {
+  it('remembers levels and drops resets', () => {
+    const db = openDb(':memory:')
+    const a = new ZoomStore(db)
+    a.set('a.com', 1.5)
+    a.set('b.com', 2)
+    a.set('b.com', 0)
+    const b = new ZoomStore(db)
+    expect(b.get('a.com')).toBe(1.5)
+    expect(b.get('b.com')).toBe(0)
+    expect(b.get(null)).toBe(0)
+  })
+  it('imports the phase 1 JSON file once', () => {
     const dir = mkdtempSync(join(tmpdir(), 'zoom-'))
     try {
-      const file = join(dir, 'sub', 'zoom.json')
-      const a = new ZoomStore(file)
-      a.set('a.com', 1.5)
-      a.set('b.com', 2)
-      a.set('b.com', 0)
-      a.flush()
-      const b = new ZoomStore(file)
-      expect(b.get('a.com')).toBe(1.5)
-      expect(b.get('b.com')).toBe(0)
-      expect(b.get(null)).toBe(0)
+      const file = join(dir, 'zoom.json')
+      writeFileSync(file, JSON.stringify({ 'a.com': 2 }))
+      expect(new ZoomStore(openDb(':memory:'), file).get('a.com')).toBe(2)
+      expect(existsSync(file)).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
-  it('survives a corrupt file', () => {
+  it('survives a corrupt JSON file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'zoom-'))
     try {
       const file = join(dir, 'zoom.json')
-      new ZoomStore(file).flush()
-      expect(new ZoomStore(file).get('x.com')).toBe(0)
+      writeFileSync(file, '{nope')
+      expect(new ZoomStore(openDb(':memory:'), file).get('x.com')).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import type { Db } from '../profile/db'
 
 /** Chromium-style zoom steps. A zoom "level" is log base 1.2 of the factor, as Electron expects. */
 const FACTORS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
@@ -29,24 +29,21 @@ export function zoomHost(url: string): string | null {
   }
 }
 
-/** Per-site zoom levels, kept in a small JSON file (only sites that differ from 100%). */
+/** Per-site zoom levels (only sites that differ from 100%). Without a db they last until quit. */
 export class ZoomStore {
   private levels = new Map<string, number>()
-  private timer: NodeJS.Timeout | null = null
 
-  constructor(private readonly file: string) {
-    try {
-      if (existsSync(file)) {
-        const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
-        if (raw && typeof raw === 'object') {
-          for (const [host, level] of Object.entries(raw)) {
-            if (typeof level === 'number' && Number.isFinite(level)) this.levels.set(host, level)
-          }
-        }
-      }
-    } catch {
-      // A corrupt file just means no remembered zoom.
-    }
+  constructor(
+    private readonly db: Db | null,
+    legacyFile?: string,
+  ) {
+    if (!db) return
+    if (legacyFile) importLegacy(db, legacyFile)
+    const rows = db.prepare('SELECT host, level FROM zoom').all() as {
+      host: string
+      level: number
+    }[]
+    for (const { host, level } of rows) this.levels.set(host, level)
   }
 
   get(host: string | null): number {
@@ -55,22 +52,29 @@ export class ZoomStore {
 
   set(host: string | null, level: number): void {
     if (!host) return
-    if (Math.abs(level) < 0.01) this.levels.delete(host)
-    else this.levels.set(host, level)
-    if (!this.timer) this.timer = setTimeout(() => this.flush(), 500)
-  }
-
-  /** Write now (atomically). Called on a short timer and at quit. */
-  flush(): void {
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
-    try {
-      mkdirSync(dirname(this.file), { recursive: true })
-      const tmp = `${this.file}.tmp`
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.levels)))
-      renameSync(tmp, this.file)
-    } catch {
-      // Not being able to remember zoom must never break browsing.
+    if (Math.abs(level) < 0.01) {
+      this.levels.delete(host)
+      this.db?.prepare('DELETE FROM zoom WHERE host = ?').run(host)
+    } else {
+      this.levels.set(host, level)
+      this.db?.prepare('INSERT OR REPLACE INTO zoom (host, level) VALUES (?, ?)').run(host, level)
     }
+  }
+}
+
+/** Phase 1 kept zoom in a JSON file. Move it into the database once. */
+function importLegacy(db: Db, file: string): void {
+  if (!existsSync(file)) return
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    if (raw && typeof raw === 'object') {
+      const put = db.prepare('INSERT OR IGNORE INTO zoom (host, level) VALUES (?, ?)')
+      for (const [host, level] of Object.entries(raw)) {
+        if (typeof level === 'number' && Number.isFinite(level)) put.run(host, level)
+      }
+    }
+    rmSync(file)
+  } catch {
+    // A corrupt file just means no remembered zoom.
   }
 }

@@ -115,6 +115,7 @@ $effect(() => {
         <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
       {/if}
       <Downloads list={downloads} />
+      <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}>≡</button>
     </div>
   </div>
   {#if ui.popover === 'history' && hist}
@@ -190,6 +191,19 @@ $effect(() => {
     justify-content: flex-end;
     gap: 6px;
     min-width: 96px;
+  }
+  .menu-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text);
+    font-size: 17px;
+  }
+  .menu-btn:hover {
+    background: var(--surface-hover);
   }
   .zoom {
     height: 24px;

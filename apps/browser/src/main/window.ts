@@ -1,14 +1,14 @@
 import { join } from 'node:path'
 import { Channel, type DownloadInfo, type FindAction, type WindowLayout } from '@boogle/protocol'
-import { BaseWindow, type WebContents, WebContentsView } from 'electron'
+import { BaseWindow, Menu, type WebContents, WebContentsView } from 'electron'
 import { CARD_RADIUS, pageBounds } from './layout'
+import type { Profile } from './profile'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
-import type { ZoomStore } from './tabs/zoom'
-import { NEWTAB_URL } from './url'
+import { NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
-  zoom: ZoomStore
+  profile: Profile
   downloads: () => DownloadInfo[]
   newWindow: () => void
   onClosed: (w: BrowserWindowController) => void
@@ -46,7 +46,9 @@ export class BrowserWindowController {
 
     this.tabs = new TabManager({
       win: this.win,
-      zoom: deps.zoom,
+      zoom: deps.profile.zoom,
+      history: deps.profile.history,
+      searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
       bounds: () => {
         const [w = 0, h = 0] = this.win.getContentSize()
         const fullscreen = this.win.isFullScreen()
@@ -107,6 +109,23 @@ export class BrowserWindowController {
   setOverlay(open: boolean): void {
     this.win.contentView.addChildView(this.chrome)
     if (!open) this.tabs.raiseActive()
+  }
+
+  /** The "≡" menu. Native, so it can draw over the page. */
+  appMenu(): void {
+    const item = (label: string, accelerator: string, c: Command) => ({
+      label,
+      accelerator,
+      registerAccelerator: false,
+      click: () => this.runCommand(c),
+    })
+    Menu.buildFromTemplate([
+      item('New tab', 'Ctrl+T', { type: 'newTab' }),
+      item('New window', 'Ctrl+N', { type: 'newWindow' }),
+      { type: 'separator' },
+      item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
+      item('Settings', 'Ctrl+,', { type: 'openPage', url: 'boogle://settings' }),
+    ]).popup({ window: this.win })
   }
 
   find(a: FindAction): void {
@@ -177,6 +196,9 @@ export class BrowserWindowController {
         break
       case 'newWindow':
         this.deps.newWindow()
+        break
+      case 'openPage':
+        tabs.create(c.url)
         break
     }
   }

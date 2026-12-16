@@ -1,25 +1,10 @@
-import { protocol } from 'electron'
+import { randomBytes } from 'node:crypto'
+import { PageAction, type SearchEngineId } from '@boogle/protocol'
+import { protocol, type Session } from 'electron'
 import { errorPageHtml, parseErrorUrl } from './error-page'
-
-// Static, script-free page: one search box that submits straight to the search engine.
-const HTML = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>New tab</title>
-<style>
-  html,body{height:100%;margin:0}
-  body{display:grid;place-items:center;background:#120c1c;color:#e8d9f0;font:15px system-ui,sans-serif}
-  main{width:min(560px,86vw);text-align:center}
-  h1{font-weight:500;font-size:28px;margin:0 0 22px;letter-spacing:.3px;opacity:.9}
-  input{width:100%;box-sizing:border-box;height:44px;padding:0 22px;border:1px solid rgba(255,255,255,.1);
-    border-radius:999px;background:rgba(255,255,255,.07);color:inherit;font:inherit;outline:none}
-  input:focus{border-color:#ff6ec7}
-  input::placeholder{color:rgba(232,217,240,.5)}
-</style></head>
-<body><main><h1>Boogle Woogle</h1>
-<form action="https://duckduckgo.com/" method="get">
-<input name="q" placeholder="Search the web" autocomplete="off" autofocus></form></main></body></html>`
-
-const CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; form-action https://duckduckgo.com; base-uri 'none'"
+import { historyHtml, newTabHtml, settingsHtml } from './pages/render'
+import type { Profile } from './profile'
+import { SEARCH_ENGINES } from './url'
 
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
@@ -29,6 +14,10 @@ export function registerInternalScheme(): void {
 }
 
 const ERROR_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"
+const PAGE_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const newTabCsp = (engine: SearchEngineId) =>
+  `default-src 'none'; style-src 'unsafe-inline'; form-action ${new URL(SEARCH_ENGINES[engine].action).origin}; base-uri 'none'; frame-ancestors 'none'`
 
 function page(html: string, csp: string): Response {
   return new Response(html, {
@@ -36,14 +25,53 @@ function page(html: string, csp: string): Response {
   })
 }
 
-/** Serves boogle://newtab and boogle://error and nothing else. Run once the app is ready. */
-export function handleInternalScheme(): void {
-  protocol.handle('boogle', (request) => {
+// The internal pages have no preload and no IPC. They change things by posting forms back here,
+// and this per-launch secret (which only our own pages ever contain) is what authorises a post.
+const token = randomBytes(32).toString('hex')
+
+function run(profile: Profile, a: PageAction): void {
+  switch (a.action) {
+    case 'settings.save': {
+      const { action: _, ...patch } = a
+      profile.settings.update(patch)
+      break
+    }
+    case 'history.delete':
+      profile.history.delete(a.url)
+      break
+  }
+}
+
+/** Serves the boogle:// pages for one session. Run once the app is ready. */
+export function handleInternalScheme(ses: Session, profile: Profile): void {
+  ses.protocol.handle('boogle', async (request) => {
     const url = new URL(request.url)
-    if (url.host === 'newtab') return page(HTML, CSP)
-    if (url.host === 'error') {
-      const info = parseErrorUrl(request.url)
-      if (info) return page(errorPageHtml(info), ERROR_CSP)
+    if (request.method === 'POST') {
+      const fields = Object.fromEntries(new URLSearchParams(await request.text()))
+      if (fields.token !== token) return new Response('Forbidden', { status: 403 })
+      const action = PageAction.safeParse(fields)
+      if (!action.success) return new Response('Bad request', { status: 400 })
+      run(profile, action.data)
+      return new Response(null, {
+        status: 303,
+        headers: { location: `boogle://${url.host}${url.pathname}` },
+      })
+    }
+    switch (url.host) {
+      case 'newtab': {
+        const engine = profile.settings.get().searchEngine
+        return page(newTabHtml(engine, profile.history.frequent()), newTabCsp(engine))
+      }
+      case 'history': {
+        const q = url.searchParams.get('q') ?? ''
+        return page(historyHtml(token, q, profile.history.search(q)), PAGE_CSP)
+      }
+      case 'settings':
+        return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
+      case 'error': {
+        const info = parseErrorUrl(request.url)
+        if (info) return page(errorPageHtml(info), ERROR_CSP)
+      }
     }
     return new Response('Not found', { status: 404 })
   })

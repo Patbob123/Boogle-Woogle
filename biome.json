@@ -11,7 +11,7 @@
     }
   },
   "files": {
-    "includes": ["**", "!**/node_modules", "!**/dist", "!**/out", "!**/release"]
+    "includes": ["**", "!**/node_modules", "!**/dist", "!**/out", "!**/release", "!**/test-results"]
   },
   "overrides": [
     {

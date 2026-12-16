@@ -20,8 +20,17 @@ async function chromeUi(app: ElectronApplication): Promise<Page> {
   throw new Error('chrome UI never appeared')
 }
 
+/** Every test gets its own home, so none of them touches the real boogle profile. */
+function launch(home: string): Promise<ElectronApplication> {
+  return electron.launch({
+    args: ['.', '--no-sandbox'],
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
+  })
+}
+
 test('window opens, tabs open and close from the chrome UI', async () => {
-  const app = await electron.launch({ args: ['.', '--no-sandbox'] })
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
   try {
     const ui = await chromeUi(app)
     await expect(ui.getByRole('tab')).toHaveCount(1)
@@ -31,6 +40,7 @@ test('window opens, tabs open and close from the chrome UI', async () => {
     await expect(ui.getByRole('tab')).toHaveCount(1)
   } finally {
     await app.close()
+    rmSync(home, { recursive: true, force: true })
   }
 })
 
@@ -52,10 +62,7 @@ test('new tab page loads and downloads are saved and listed', async () => {
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const port = (server.address() as AddressInfo).port
-  const app = await electron.launch({
-    args: ['.', '--no-sandbox'],
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
-  })
+  const app = await launch(home)
   try {
     const ui = await chromeUi(app)
     // The first tab is the built-in new tab page, whose address bar stays empty.
@@ -114,10 +121,7 @@ test('find in page, zoom, error page and a second window', async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const port = (server.address() as AddressInfo).port
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
-  const app = await electron.launch({
-    args: ['.', '--no-sandbox'],
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
-  })
+  const app = await launch(home)
   try {
     const ui = await chromeUi(app)
     await go(ui, `http://127.0.0.1:${port}/`)
@@ -157,6 +161,51 @@ test('find in page, zoom, error page and a second window', async () => {
     await expect
       .poll(() => app.windows().filter((w) => w.url().includes('renderer/index.html')).length)
       .toBe(2)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+/** The page view currently showing a URL that starts with `prefix`. */
+async function pageAt(app: ElectronApplication, prefix: string): Promise<Page> {
+  await expect.poll(() => app.windows().some((w) => w.url().startsWith(prefix))).toBe(true)
+  return app.windows().find((w) => w.url().startsWith(prefix)) as Page
+}
+
+test('history is recorded and removable, settings persist', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>Remember me</title>hi')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  let app = await launch(home)
+  try {
+    let ui = await chromeUi(app)
+    await go(ui, `http://127.0.0.1:${port}/`)
+    await expect(ui.getByRole('tab').first()).toContainText('Remember me')
+
+    await shortcut(app, 'H', ['control'])
+    const history = await pageAt(app, 'boogle://history')
+    await expect(history.getByText('Remember me')).toBeVisible()
+    await history.getByRole('button', { name: 'Remove' }).click()
+    await expect(history.getByText('Nothing here yet.')).toBeVisible()
+
+    await go(ui, 'boogle://settings')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.locator('select').selectOption('brave')
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await expect(settings.locator('select')).toHaveValue('brave')
+
+    await app.close()
+    app = await launch(home)
+    ui = await chromeUi(app)
+    await go(ui, 'boogle://settings')
+    const again = await pageAt(app, 'boogle://settings')
+    await expect(again.locator('select')).toHaveValue('brave')
   } finally {
     await app.close()
     server.close()

@@ -10,7 +10,8 @@ import { type BaseWindow, type Input, WebContentsView } from 'electron'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { Bounds } from '../layout'
-import { isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
+import type { HistoryStore } from '../profile/history'
+import { isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
 import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
@@ -63,6 +64,9 @@ class Tab {
 export interface TabManagerOptions {
   win: BaseWindow
   zoom: ZoomStore
+  /** Where visits are recorded; null to record nothing. */
+  history: HistoryStore | null
+  searchUrl: (query: string) => string
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -330,8 +334,12 @@ export class TabManager {
     const changed = () => this.notify()
     wc.on('did-start-loading', changed)
     wc.on('did-stop-loading', changed)
-    wc.on('did-navigate-in-page', changed)
-    wc.on('did-navigate', () => {
+    wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+      if (isMainFrame && isLoadable(url)) this.o.history?.add(url, wc.getTitle())
+      changed()
+    })
+    wc.on('did-navigate', (_e, url, status) => {
+      if (isLoadable(url) && status < 400) this.o.history?.add(url)
       tab.favicon = null
       this.applyRememberedZoom(tab)
       changed()
@@ -339,6 +347,7 @@ export class TabManager {
     wc.on('dom-ready', () => this.applyRememberedZoom(tab))
     wc.on('page-title-updated', (_e, title) => {
       tab.title = title
+      if (isLoadable(wc.getURL())) this.o.history?.setTitle(wc.getURL(), title)
       changed()
     })
     wc.on('page-favicon-updated', (_e, favicons) => {
@@ -358,7 +367,11 @@ export class TabManager {
       if (isLoadable(url)) return
       // Error pages link back to the new tab page; nothing else may reach boogle://.
       if (isNewTab(url) && isErrorPage(wc.getURL())) return
+      if (isInternalPage(url) && isInternalPage(wc.getURL())) return
       e.preventDefault()
+    })
+    wc.on('will-redirect', (e, url) => {
+      if (!isLoadable(url) && !isInternalPage(wc.getURL())) e.preventDefault()
     })
     wc.on('found-in-page', (_e, r) => {
       if (r.finalUpdate && tab.id === this.activeId) {
@@ -396,6 +409,7 @@ export class TabManager {
     wc.on('context-menu', (_e, params) =>
       showContextMenu(wc, params, {
         win: this.o.win,
+        searchUrl: this.o.searchUrl,
         openTab: (url, activate) => this.create(url, { activate, index: this.indexAfter(tab) }),
       }),
     )
