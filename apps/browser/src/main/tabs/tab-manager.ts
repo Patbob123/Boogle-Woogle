@@ -67,6 +67,7 @@ export interface TabManagerOptions {
   /** Where visits are recorded; null to record nothing. */
   history: HistoryStore | null
   searchUrl: (query: string) => string
+  isBookmarked: (url: string) => boolean
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -99,6 +100,7 @@ export class TabManager {
       activeId: this.activeId,
       canGoBack: !!nav?.canGoBack(),
       canGoForward: !!nav?.canGoForward(),
+      bookmarked: !!this.active && this.o.isBookmarked(this.active.displayUrl),
     }
   }
 

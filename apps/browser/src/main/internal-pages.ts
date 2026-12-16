@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { PageAction, type SearchEngineId } from '@boogle/protocol'
-import { protocol, type Session } from 'electron'
+import { dialog, protocol, type Session } from 'electron'
 import { errorPageHtml, parseErrorUrl } from './error-page'
-import { historyHtml, newTabHtml, settingsHtml } from './pages/render'
+import { bookmarksHtml, historyHtml, newTabHtml, settingsHtml } from './pages/render'
 import type { Profile } from './profile'
+import { parseBookmarksHtml } from './profile/bookmarks'
 import { SEARCH_ENGINES } from './url'
 
 /** Must run before the app is ready. */
@@ -29,7 +31,24 @@ function page(html: string, csp: string): Response {
 // and this per-launch secret (which only our own pages ever contain) is what authorises a post.
 const token = randomBytes(32).toString('hex')
 
-function run(profile: Profile, a: PageAction): void {
+async function importBookmarks(profile: Profile): Promise<void> {
+  const picked = await dialog.showOpenDialog({
+    title: 'Import bookmarks',
+    properties: ['openFile'],
+    filters: [{ name: 'Bookmark files', extensions: ['html', 'htm'] }],
+  })
+  const file = picked.filePaths[0]
+  if (picked.canceled || !file) return
+  try {
+    const nodes = parseBookmarksHtml(await readFile(file, 'utf8'))
+    if (nodes.length) profile.bookmarks.import(nodes)
+    else dialog.showErrorBox('Nothing to import', 'No bookmarks were found in that file.')
+  } catch {
+    dialog.showErrorBox('Import failed', 'That file could not be read.')
+  }
+}
+
+async function run(profile: Profile, a: PageAction): Promise<void> {
   switch (a.action) {
     case 'settings.save': {
       const { action: _, ...patch } = a
@@ -38,6 +57,18 @@ function run(profile: Profile, a: PageAction): void {
     }
     case 'history.delete':
       profile.history.delete(a.url)
+      break
+    case 'bookmarks.import':
+      await importBookmarks(profile)
+      break
+    case 'bookmarks.remove':
+      profile.bookmarks.remove(a.id)
+      break
+    case 'bookmarks.folder':
+      profile.bookmarks.add(a.title, null, a.parent)
+      break
+    case 'bookmarks.update':
+      profile.bookmarks.update(a.id, a)
       break
   }
 }
@@ -51,7 +82,7 @@ export function handleInternalScheme(ses: Session, profile: Profile): void {
       if (fields.token !== token) return new Response('Forbidden', { status: 403 })
       const action = PageAction.safeParse(fields)
       if (!action.success) return new Response('Bad request', { status: 400 })
-      run(profile, action.data)
+      await run(profile, action.data)
       return new Response(null, {
         status: 303,
         headers: { location: `boogle://${url.host}${url.pathname}` },
@@ -66,6 +97,8 @@ export function handleInternalScheme(ses: Session, profile: Profile): void {
         const q = url.searchParams.get('q') ?? ''
         return page(historyHtml(token, q, profile.history.search(q)), PAGE_CSP)
       }
+      case 'bookmarks':
+        return page(bookmarksHtml(token, profile.bookmarks.all()), PAGE_CSP)
       case 'settings':
         return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
       case 'error': {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -206,6 +206,45 @@ test('history is recorded and removable, settings persist', async () => {
     await go(ui, 'boogle://settings')
     const again = await pageAt(app, 'boogle://settings')
     await expect(again.locator('select')).toHaveValue('brave')
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('bookmarks: star, bar, import and remove', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>Keep me</title>hi')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const file = join(home, 'export.html')
+  writeFileSync(file, '<DL><p><DT><A HREF="https://imported.example/">From Firefox</A></DL>')
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, `http://127.0.0.1:${port}/`)
+    await expect(ui.getByRole('tab').first()).toContainText('Keep me')
+    await ui.getByLabel('Bookmark this page').click()
+    await expect(ui.getByLabel('Remove bookmark')).toBeVisible()
+
+    await shortcut(app, 'B', ['control', 'shift'])
+    await expect(ui.locator('.bookmarks').getByText('Keep me')).toBeVisible()
+
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, file)
+    await go(ui, 'boogle://bookmarks')
+    const manager = await pageAt(app, 'boogle://bookmarks')
+    await manager.getByRole('button', { name: /Import/ }).click()
+    await expect(manager.getByText('From Firefox')).toBeVisible()
+    await expect(ui.locator('.bookmarks').getByText('Imported')).toBeVisible()
+
+    await manager.getByRole('button', { name: 'Remove' }).first().click()
+    await expect(ui.locator('.bookmarks').getByText('Keep me')).toHaveCount(0)
   } finally {
     await app.close()
     server.close()

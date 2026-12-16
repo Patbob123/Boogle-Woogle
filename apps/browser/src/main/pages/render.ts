@@ -1,4 +1,5 @@
 import type { SearchEngineId, Settings } from '@boogle/protocol'
+import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
 import { SEARCH_ENGINES } from '../url'
 
@@ -31,6 +32,11 @@ const CSS = `
   .row a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .muted{color:rgba(232,217,240,.6);font-size:12px}
   .row button{padding:3px 10px;font-size:12px}
+  details summary{list-style:none;cursor:pointer;font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.07)}
+  details[open]{flex-basis:100%}
+  details form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .bm{flex-wrap:wrap}
+  .bar{display:flex;gap:8px;margin-top:22px}
   .field{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0}
 `
 
@@ -99,6 +105,54 @@ export function historyHtml(token: string, query: string, rows: HistoryRow[]): s
     <form class="search" method="get" action="/">
     <input type="search" name="q" value="${esc(query)}" placeholder="Search history" autofocus></form>
     ${list || `<p class="muted">${query ? 'No matches.' : 'Nothing here yet.'}</p>`}`,
+  )
+}
+
+export function bookmarksHtml(token: string, all: Bookmark[]): string {
+  const folders: { id: number | ''; label: string }[] = [{ id: '', label: 'Bookmarks bar' }]
+  const tree: { node: Bookmark; depth: number }[] = []
+  const walk = (parent: number | null, depth: number) => {
+    for (const node of all.filter((b) => b.parent === parent)) {
+      tree.push({ node, depth })
+      if (node.url === null) {
+        folders.push({ id: node.id, label: `${'— '.repeat(depth + 1)}${node.title}` })
+        walk(node.id, depth + 1)
+      }
+    }
+  }
+  walk(null, 0)
+  const picker = (selected: number | null) =>
+    `<select name="parent">${folders
+      .map(
+        (f) =>
+          `<option value="${f.id}"${f.id === (selected ?? '') ? ' selected' : ''}>${esc(f.label)}</option>`,
+      )
+      .join('')}</select>`
+  const rows = tree
+    .map(({ node, depth }) => {
+      const label =
+        node.url === null
+          ? `<a><span>📁 ${esc(node.title)}</span></a>`
+          : `<a href="${esc(node.url)}"><span>${esc(node.title)}</span><span class="muted">${esc(node.url)}</span></a>`
+      const url =
+        node.url === null ? '' : `<input type="url" name="url" value="${esc(node.url)}" required>`
+      return `<div class="row bm" style="margin-left:${depth * 22}px">${label}
+        ${form(token, 'bookmarks.remove', `${hidden('id', node.id)}<button>Remove</button>`)}
+        <details><summary>Edit</summary>${form(
+          token,
+          'bookmarks.update',
+          `${hidden('id', node.id)}
+          <input type="text" name="title" value="${esc(node.title)}" required>${url}${picker(node.parent)}
+          <button>Save</button>`,
+        )}</details></div>`
+    })
+    .join('')
+  return layout(
+    'Bookmarks',
+    `<h1>Bookmarks</h1>${rows || '<p class="muted">Nothing here yet. Ctrl+D bookmarks the page you are on.</p>'}
+    <h2>New folder</h2>
+    ${form(token, 'bookmarks.folder', `<input type="text" name="title" placeholder="Folder name" required> ${picker(null)} <button>Create</button>`)}
+    <div class="bar">${form(token, 'bookmarks.import', '<button>Import from an HTML file…</button>')}</div>`,
   )
 }
 

@@ -1,5 +1,6 @@
 import {
   type BoogleApi,
+  type BookmarksBar,
   Channel,
   type DownloadInfo,
   type FindResult,
@@ -25,6 +26,9 @@ const api: BoogleApi = {
   onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
   setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
   appMenu: () => ipcRenderer.send(Channel.appMenu),
+  onBookmarks: (cb) => listen<BookmarksBar>(Channel.bookmarksState, cb),
+  toggleBookmark: () => ipcRenderer.send(Channel.bookmarkToggle),
+  openBookmark: (req) => ipcRenderer.send(Channel.bookmarkOpen, req),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

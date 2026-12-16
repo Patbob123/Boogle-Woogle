@@ -1,11 +1,17 @@
 import { join } from 'node:path'
-import { Channel, type DownloadInfo, type FindAction, type WindowLayout } from '@boogle/protocol'
+import {
+  type BookmarksBar,
+  Channel,
+  type DownloadInfo,
+  type FindAction,
+  type WindowLayout,
+} from '@boogle/protocol'
 import { BaseWindow, Menu, type WebContents, WebContentsView } from 'electron'
 import { CARD_RADIUS, pageBounds } from './layout'
 import type { Profile } from './profile'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
-import { NEWTAB_URL, searchUrl } from './url'
+import { isLoadable, NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
   profile: Profile
@@ -48,11 +54,13 @@ export class BrowserWindowController {
       win: this.win,
       zoom: deps.profile.zoom,
       history: deps.profile.history,
+      isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
       bounds: () => {
         const [w = 0, h = 0] = this.win.getContentSize()
         const fullscreen = this.win.isFullScreen()
-        return { ...pageBounds(w, h, fullscreen), radius: fullscreen ? 0 : CARD_RADIUS }
+        const bar = deps.profile.settings.get().showBookmarksBar
+        return { ...pageBounds(w, h, fullscreen, bar), radius: fullscreen ? 0 : CARD_RADIUS }
       },
       onChange: (state) => this.send(Channel.tabsState, state),
       onFindResult: (r) => this.send(Channel.findResult, r),
@@ -69,6 +77,7 @@ export class BrowserWindowController {
       this.sendLayout()
       this.send(Channel.tabsState, this.tabs.state())
       this.send(Channel.downloadsState, deps.downloads())
+      this.profileChanged()
     })
 
     const onWindowChange = () => {
@@ -111,6 +120,49 @@ export class BrowserWindowController {
     if (!open) this.tabs.raiseActive()
   }
 
+  /** Settings or bookmarks changed: redraw what depends on them. */
+  profileChanged(): void {
+    const { settings, bookmarks } = this.deps.profile
+    const bar: BookmarksBar = {
+      visible: settings.get().showBookmarksBar,
+      items: bookmarks
+        .children(null)
+        .map((b) => ({ id: b.id, title: b.title, folder: b.url === null })),
+    }
+    this.send(Channel.bookmarksState, bar)
+    this.tabs.layout()
+    this.tabs.notify()
+  }
+
+  toggleBookmark(): void {
+    const tab = this.tabs.active
+    if (tab && isLoadable(tab.displayUrl)) {
+      this.deps.profile.bookmarks.toggle(tab.displayUrl, tab.info().title)
+    }
+  }
+
+  /** A click on the bookmarks bar: open the bookmark, or show the folder as a native menu. */
+  openBookmark(id: number): void {
+    const { bookmarks } = this.deps.profile
+    const node = bookmarks.get(id)
+    if (!node) return
+    if (node.url !== null) {
+      this.tabs.navigate(node.url)
+      return
+    }
+    const build = (parent: number): Electron.MenuItemConstructorOptions[] => {
+      const items = bookmarks
+        .children(parent)
+        .map((b) =>
+          b.url === null
+            ? { label: b.title, submenu: build(b.id) }
+            : { label: b.title, click: () => this.tabs.navigate(b.url as string) },
+        )
+      return items.length ? items : [{ label: '(empty)', enabled: false }]
+    }
+    Menu.buildFromTemplate(build(id)).popup({ window: this.win })
+  }
+
   /** The "≡" menu. Native, so it can draw over the page. */
   appMenu(): void {
     const item = (label: string, accelerator: string, c: Command) => ({
@@ -124,6 +176,8 @@ export class BrowserWindowController {
       item('New window', 'Ctrl+N', { type: 'newWindow' }),
       { type: 'separator' },
       item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
+      item('Bookmarks', 'Ctrl+Shift+O', { type: 'openPage', url: 'boogle://bookmarks' }),
+      item('Show or hide bookmarks bar', 'Ctrl+Shift+B', { type: 'bookmarksBar' }),
       item('Settings', 'Ctrl+,', { type: 'openPage', url: 'boogle://settings' }),
     ]).popup({ window: this.win })
   }
@@ -200,6 +254,14 @@ export class BrowserWindowController {
       case 'openPage':
         tabs.create(c.url)
         break
+      case 'bookmark':
+        this.toggleBookmark()
+        break
+      case 'bookmarksBar': {
+        const { settings } = this.deps.profile
+        settings.update({ showBookmarksBar: !settings.get().showBookmarksBar })
+        break
+      }
     }
   }
 }

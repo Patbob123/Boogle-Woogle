@@ -17,6 +17,13 @@ const checkbox = z
   .optional()
   .transform((v) => v === 'on')
 
+const id = z.coerce.number().int().positive()
+/** A folder picker: empty means the bookmarks bar. */
+const folder = z
+  .string()
+  .regex(/^\d*$/)
+  .transform((v) => (v ? Number(v) : null))
+
 /**
  * Forms posted by the internal boogle:// pages, discriminated by their `action` field.
  * Field values arrive as strings.
@@ -30,5 +37,23 @@ export const PageAction = z.discriminatedUnion('action', [
     showBookmarksBar: checkbox,
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
+  z.object({ action: z.literal('bookmarks.import') }),
+  z.object({ action: z.literal('bookmarks.remove'), id }),
+  z.object({
+    action: z.literal('bookmarks.folder'),
+    title: z.string().trim().min(1).max(500),
+    parent: folder,
+  }),
+  z.object({
+    action: z.literal('bookmarks.update'),
+    id,
+    title: z.string().trim().min(1).max(500),
+    url: z
+      .string()
+      .max(8192)
+      .regex(/^https?:\/\//i)
+      .optional(),
+    parent: folder,
+  }),
 ])
 export type PageAction = z.infer<typeof PageAction>

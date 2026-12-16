@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import type { Settings } from '@boogle/protocol'
 import { ZoomStore } from '../tabs/zoom'
+import { BookmarkStore } from './bookmarks'
 import { type Db, openDb } from './db'
 import { HistoryStore } from './history'
 import { SettingsStore } from './settings'
@@ -9,16 +9,19 @@ import { SettingsStore } from './settings'
 export interface Profile {
   db: Db
   history: HistoryStore
+  bookmarks: BookmarkStore
   settings: SettingsStore
   zoom: ZoomStore
 }
 
-export function openProfile(dir: string, onSettings: (s: Settings) => void): Profile {
+/** `onChange` runs when something the chrome UI shows (settings, bookmarks) has changed. */
+export function openProfile(dir: string, onChange: () => void): Profile {
   const db = openDb(join(dir, 'boogle.sqlite'))
   return {
     db,
     history: new HistoryStore(db),
-    settings: new SettingsStore(db, onSettings),
+    bookmarks: new BookmarkStore(db, onChange),
+    settings: new SettingsStore(db, onChange),
     zoom: new ZoomStore(db, join(dir, 'zoom.json')),
   }
 }

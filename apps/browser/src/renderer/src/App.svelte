@@ -1,5 +1,11 @@
 <script lang="ts">
-import type { DownloadInfo, HistoryEntry, TabsState, WindowLayout } from '@boogle/protocol'
+import type {
+  BookmarksBar,
+  DownloadInfo,
+  HistoryEntry,
+  TabsState,
+  WindowLayout,
+} from '@boogle/protocol'
 import Downloads from './Downloads.svelte'
 import FindBar from './FindBar.svelte'
 import Omnibox from './Omnibox.svelte'
@@ -11,7 +17,9 @@ let tabsState = $state<TabsState>({
   activeId: null,
   canGoBack: false,
   canGoForward: false,
+  bookmarked: false,
 })
+let bar = $state<BookmarksBar>({ visible: false, items: [] })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false })
 let downloads = $state<DownloadInfo[]>([])
 let omnibox = $state<{ focus(): void }>()
@@ -28,6 +36,9 @@ $effect(() => {
     }),
     window.boogle.onDownloads((d) => {
       downloads = d
+    }),
+    window.boogle.onBookmarks((b) => {
+      bar = b
     }),
     window.boogle.onFocusOmnibox(() => omnibox?.focus()),
   ]
@@ -110,6 +121,13 @@ $effect(() => {
     </div>
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
     <div class="right">
+      {#if /^https?:/.test(active?.url ?? '')}
+        <button
+          class="menu-btn star"
+          class:on={tabsState.bookmarked}
+          aria-label={tabsState.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+          onclick={() => window.boogle.toggleBookmark()}>{tabsState.bookmarked ? '★' : '☆'}</button>
+      {/if}
       <FindBar activeId={tabsState.activeId} />
       {#if active && active.zoom !== 100}
         <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
@@ -118,6 +136,15 @@ $effect(() => {
       <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}>≡</button>
     </div>
   </div>
+  {#if bar.visible}
+    <div class="bookmarks">
+      {#each bar.items as b (b.id)}
+        <button onclick={() => window.boogle.openBookmark({ id: b.id })}>{b.folder ? '📁 ' : ''}{b.title}</button>
+      {:else}
+        <span>Bookmarks you add with Ctrl+D show up here</span>
+      {/each}
+    </div>
+  {/if}
   {#if ui.popover === 'history' && hist}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="hist" onclick={(e) => e.stopPropagation()}>
@@ -202,6 +229,40 @@ $effect(() => {
     color: var(--text);
     font-size: 17px;
   }
+  .star.on {
+    color: var(--accent);
+  }
+  .bookmarks {
+    height: 30px;
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0 12px;
+    overflow: hidden;
+  }
+  .bookmarks span {
+    padding: 4px 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .bookmarks button {
+    flex: none;
+    max-width: 170px;
+    height: 24px;
+    padding: 0 10px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bookmarks button:hover {
+    background: var(--surface-hover);
+  }
   .menu-btn:hover {
     background: var(--surface-hover);
   }
@@ -222,6 +283,7 @@ $effect(() => {
     position: fixed;
     top: 72px;
     left: 12px;
+    max-height: calc(100vh - 84px);
     z-index: 10;
     width: 280px;
     padding: 5px;

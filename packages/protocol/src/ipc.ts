@@ -18,6 +18,9 @@ export const Channel = {
   windowControl: 'window:control',
   layout: 'window:layout',
   appMenu: 'ui:app-menu',
+  bookmarksState: 'bookmarks:state',
+  bookmarkToggle: 'bookmarks:toggle',
+  bookmarkOpen: 'bookmarks:open',
 } as const
 
 export const NavigateRequest = z.object({
@@ -52,6 +55,8 @@ export const TabsState = z.object({
   activeId: z.number().int().nullable(),
   canGoBack: z.boolean(),
   canGoForward: z.boolean(),
+  /** Is the active page bookmarked? */
+  bookmarked: z.boolean(),
 })
 export type TabsState = z.infer<typeof TabsState>
 
@@ -123,6 +128,15 @@ export type HistoryEntry = z.infer<typeof HistoryEntry>
 export const HistoryGo = z.object({ index: z.number().int().min(0) })
 export type HistoryGo = z.infer<typeof HistoryGo>
 
+export const BookmarksBar = z.object({
+  visible: z.boolean(),
+  items: z.array(z.object({ id: z.number().int(), title: z.string(), folder: z.boolean() })),
+})
+export type BookmarksBar = z.infer<typeof BookmarksBar>
+
+export const BookmarkOpen = z.object({ id: z.number().int() })
+export type BookmarkOpen = z.infer<typeof BookmarkOpen>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -135,6 +149,9 @@ export interface BoogleApi {
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
   appMenu(): void
+  onBookmarks(cb: (bar: BookmarksBar) => void): () => void
+  toggleBookmark(): void
+  openBookmark(req: BookmarkOpen): void
   downloadAction(action: DownloadAction): void
   findAction(action: FindAction): void
   onFindResult(cb: (result: FindResult) => void): () => void

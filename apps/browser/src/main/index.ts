@@ -1,4 +1,5 @@
 import {
+  BookmarkOpen,
   Channel,
   DownloadAction,
   FindAction,
@@ -100,6 +101,8 @@ handle(Channel.navAction, NavAction, (w, a) => w.tabs.nav(a, NEWTAB_URL))
 handle(Channel.findAction, FindAction, (w, a) => w.find(a))
 handle(Channel.historyGo, HistoryGo, (w, go) => w.tabs.goToHistory(go.index))
 handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
+handle(Channel.bookmarkToggle, z.undefined(), (w) => w.toggleBookmark())
+handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
 handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
 handle(Channel.windowControl, WindowControl, (w, action) => {
@@ -119,7 +122,9 @@ app.whenReady().then(() => {
   const ses = session.defaultSession
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
 
-  profile = openProfile(app.getPath('userData'), () => {})
+  profile = openProfile(app.getPath('userData'), () => {
+    for (const w of windows) w.profileChanged()
+  })
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
