@@ -11,6 +11,7 @@ import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { Bounds } from '../layout'
 import type { HistoryStore } from '../profile/history'
+import type { SavedWindow } from '../profile/session'
 import { isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
@@ -26,6 +27,10 @@ class Tab {
   favicon: string | null = null
   audible = false
   pinned = false
+  /** A restored tab's address, until the tab is first shown and actually loads it. */
+  pending: string | null = null
+  /** The address last asked for, which stands in until the first navigation commits. */
+  requested = ''
 
   constructor(readonly id: number) {
     this.view = new WebContentsView({
@@ -41,7 +46,7 @@ class Tab {
 
   /** The address to show: the page behind an error page, nothing for the new tab page. */
   get displayUrl(): string {
-    const url = this.wc.getURL()
+    const url = this.pending ?? (this.wc.getURL() || this.requested)
     if (isErrorPage(url)) return failedUrlOf(url) ?? ''
     return isNewTab(url) ? '' : url
   }
@@ -113,13 +118,44 @@ export class TabManager {
     }, 16)
   }
 
+  snapshot(): SavedWindow | null {
+    if (!this.tabs.length) return null
+    return {
+      tabs: this.tabs.map((t) => {
+        const url = t.displayUrl
+        return { url: isTabUrl(url) ? url : NEWTAB_URL, title: t.info().title, pinned: t.pinned }
+      }),
+      active: Math.max(
+        0,
+        this.tabs.findIndex((t) => t.id === this.activeId),
+      ),
+    }
+  }
+
+  /** Recreate saved tabs. Only the active one loads now; the rest load when first shown. */
+  restore(saved: SavedWindow): void {
+    for (const s of saved.tabs) {
+      const tab = new Tab(this.nextId++)
+      this.wire(tab)
+      tab.pending = s.url
+      tab.title = s.title
+      tab.pinned = s.pinned
+      this.tabs.push(tab)
+    }
+    const active = this.tabs[saved.active] ?? this.tabs[0]
+    if (active) this.activate(active.id)
+  }
+
   create(url?: string, opts: { activate?: boolean; index?: number } = {}): Tab {
     const tab = new Tab(this.nextId++)
     this.wire(tab)
     const at = opts.index ?? this.tabs.length
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)
     const target = url ?? NEWTAB_URL
-    if (isTabUrl(target)) void tab.wc.loadURL(target)
+    if (isTabUrl(target)) {
+      tab.requested = target
+      void tab.wc.loadURL(target)
+    }
     if (opts.activate ?? true) this.activate(tab.id)
     else this.notify()
     return tab
@@ -134,6 +170,11 @@ export class TabManager {
       this.o.win.contentView.removeChildView(prev.view)
     }
     this.activeId = id
+    if (next.pending) {
+      next.requested = next.pending
+      next.pending = null
+      void next.wc.loadURL(next.requested)
+    }
     this.o.win.contentView.addChildView(next.view)
     this.layout()
     if (next.displayUrl) next.wc.focus()

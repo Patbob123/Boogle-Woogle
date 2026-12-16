@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { openProfile, type Profile } from './profile'
+import { type SavedWindow, SessionStore } from './profile/session'
 import { NEWTAB_URL, resolveInput } from './url'
 import { BrowserWindowController } from './window'
 
@@ -26,6 +27,7 @@ registerInternalScheme()
 const windows = new Set<BrowserWindowController>()
 let downloads: DownloadManager
 let profile: Profile
+let saved: SessionStore
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
 function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController | undefined {
@@ -33,16 +35,25 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
   return undefined
 }
 
-function openWindow(): void {
-  const w = new BrowserWindowController({
-    profile,
-    downloads: () => downloads.list(),
-    newWindow: openWindow,
-    onClosed: (closed) => {
-      windows.delete(closed)
-      if (windows.size === 0) app.quit()
+function openWindow(restore?: SavedWindow): void {
+  const w = new BrowserWindowController(
+    {
+      profile,
+      downloads: () => downloads.list(),
+      newWindow: () => openWindow(),
+      onTabsChanged: () => saved.touch(),
+      onClosing: () => {
+        // Closing the last window is quitting: keep what it had open.
+        if (windows.size === 1) saved.freeze()
+      },
+      onClosed: (closed) => {
+        windows.delete(closed)
+        if (windows.size === 0) app.quit()
+        else saved.touch()
+      },
     },
-  })
+    restore,
+  )
   windows.add(w)
 }
 
@@ -124,6 +135,12 @@ ipcMain.handle(Channel.suggest, (event, payload: unknown) => {
   return w && req.success ? w.suggest(req.data) : []
 })
 
+// One boogle per profile: two would overwrite each other's session. A second launch opens a window.
+if (!app.requestSingleInstanceLock()) app.exit()
+app.on('second-instance', () => {
+  if (app.isReady() && profile) openWindow()
+})
+
 app.whenReady().then(() => {
   // Look like stock Chrome so sites that reject "embedded browsers" don't (details in phase 2).
   const ses = session.defaultSession
@@ -137,8 +154,13 @@ app.whenReady().then(() => {
   })
   downloads.attach(ses)
   handleInternalScheme(ses, profile)
-  openWindow()
+  saved = new SessionStore(profile.db, () => [...windows].flatMap((w) => w.tabs.snapshot() ?? []))
+  const last = profile.settings.get().restoreSession ? saved.load() : []
+  if (last.length) for (const w of last) openWindow(w)
+  else openWindow()
 })
+
+app.on('before-quit', () => saved?.freeze())
 
 // Certificate errors are never bypassed: deny, and the tab shows an error page instead.
 app.on('certificate-error', (event, _wc, _url, _error, _cert, callback) => {

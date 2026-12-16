@@ -11,6 +11,7 @@ import {
 import { BaseWindow, Menu, net, type WebContents, WebContentsView } from 'electron'
 import { CARD_RADIUS, pageBounds } from './layout'
 import type { Profile } from './profile'
+import type { SavedWindow } from './profile/session'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
@@ -21,6 +22,10 @@ export interface WindowDeps {
   downloads: () => DownloadInfo[]
   newWindow: () => void
   onClosed: (w: BrowserWindowController) => void
+  /** The window is about to close; its tabs still exist. */
+  onClosing: (w: BrowserWindowController) => void
+  /** Tabs were opened, closed, moved or navigated. */
+  onTabsChanged: () => void
 }
 
 /** One browser window: a transparent chrome UI view plus the tabs' page views, stacked on top. */
@@ -29,7 +34,10 @@ export class BrowserWindowController {
   readonly chrome: WebContentsView
   readonly tabs: TabManager
 
-  constructor(private readonly deps: WindowDeps) {
+  constructor(
+    private readonly deps: WindowDeps,
+    restore?: SavedWindow,
+  ) {
     this.win = new BaseWindow({
       width: 1280,
       height: 800,
@@ -65,7 +73,10 @@ export class BrowserWindowController {
         const bar = deps.profile.settings.get().showBookmarksBar
         return { ...pageBounds(w, h, fullscreen, bar), radius: fullscreen ? 0 : CARD_RADIUS }
       },
-      onChange: (state) => this.send(Channel.tabsState, state),
+      onChange: (state) => {
+        this.send(Channel.tabsState, state)
+        deps.onTabsChanged()
+      },
       onFindResult: (r) => this.send(Channel.findResult, r),
       onCommand: (c) => this.runCommand(c),
       onBlankActive: () => this.runCommand({ type: 'focusOmnibox' }),
@@ -92,6 +103,7 @@ export class BrowserWindowController {
     this.win.on('unmaximize', onWindowChange)
     this.win.on('enter-full-screen', onWindowChange)
     this.win.on('leave-full-screen', onWindowChange)
+    this.win.on('close', () => deps.onClosing(this))
     this.win.on('closed', () => {
       this.tabs.destroyAll()
       if (!wc.isDestroyed()) wc.close()
@@ -102,7 +114,8 @@ export class BrowserWindowController {
     if (devUrl) void wc.loadURL(devUrl)
     else void wc.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 
-    this.tabs.create()
+    if (restore) this.tabs.restore(restore)
+    else this.tabs.create()
     this.layoutViews()
   }
 

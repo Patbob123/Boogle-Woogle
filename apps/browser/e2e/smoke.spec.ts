@@ -290,3 +290,47 @@ test('omnibox suggests pages from history', async () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+for (const how of ['quit', 'crash'] as const) {
+  test(`tabs come back after a ${how}`, async () => {
+    const server = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end(`<title>page ${req.url}</title>hi`)
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const port = (server.address() as AddressInfo).port
+    const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+    let app = await launch(home)
+    try {
+      let ui = await chromeUi(app)
+      await go(ui, `http://127.0.0.1:${port}/one`)
+      await expect(ui.getByRole('tab').first()).toContainText('page /one')
+      await ui.getByLabel('New tab').click()
+      await expect(ui.getByRole('tab')).toHaveCount(2)
+      await go(ui, `http://127.0.0.1:${port}/two`)
+      await expect(ui.getByRole('tab').last()).toContainText('page /two')
+
+      if (how === 'crash') {
+        await new Promise((r) => setTimeout(r, 1500))
+        const proc = app.process()
+        const gone = new Promise((r) => proc.once('exit', r))
+        proc.kill('SIGKILL')
+        await gone
+      } else await app.close()
+
+      app = await launch(home)
+      ui = await chromeUi(app)
+      await expect(ui.getByRole('tab')).toHaveCount(2)
+      await expect(ui.getByRole('tab').first()).toContainText('page /one')
+      await expect(ui.locator('.display')).toContainText('/two')
+      // The background tab hasn't loaded yet; showing it loads it.
+      expect(app.windows().some((w) => w.url().endsWith('/one'))).toBe(false)
+      await ui.getByRole('tab').first().click()
+      await pageAt(app, `http://127.0.0.1:${port}/one`)
+    } finally {
+      await app.close()
+      server.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+}

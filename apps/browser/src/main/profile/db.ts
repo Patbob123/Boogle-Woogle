@@ -28,6 +28,7 @@ const MIGRATIONS = [
     PRIMARY KEY (origin, permission)
   );
   `,
+  `CREATE TABLE session (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);`,
 ]
 
 export function openDb(file: string): Db {
