@@ -4,11 +4,14 @@ import {
   Channel,
   type DownloadInfo,
   type FindAction,
+  type Suggestion,
+  type SuggestRequest,
   type WindowLayout,
 } from '@boogle/protocol'
-import { BaseWindow, Menu, type WebContents, WebContentsView } from 'electron'
+import { BaseWindow, Menu, net, type WebContents, WebContentsView } from 'electron'
 import { CARD_RADIUS, pageBounds } from './layout'
 import type { Profile } from './profile'
+import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
 import { isLoadable, NEWTAB_URL, searchUrl } from './url'
@@ -161,6 +164,17 @@ export class BrowserWindowController {
       return items.length ? items : [{ label: '(empty)', enabled: false }]
     }
     Menu.buildFromTemplate(build(id)).popup({ window: this.win })
+  }
+
+  async suggest(req: SuggestRequest): Promise<Suggestion[]> {
+    const { profile } = this.deps
+    if (req.source === 'local') {
+      const s = this.tabs.state()
+      return localSuggestions(req.text, s.tabs, s.activeId, profile)
+    }
+    const { searchSuggestions, searchEngine } = profile.settings.get()
+    if (!searchSuggestions) return []
+    return engineSuggestions(req.text, searchEngine, (url, init) => net.fetch(url, init))
   }
 
   /** The "≡" menu. Native, so it can draw over the page. */

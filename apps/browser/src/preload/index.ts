@@ -29,6 +29,7 @@ const api: BoogleApi = {
   onBookmarks: (cb) => listen<BookmarksBar>(Channel.bookmarksState, cb),
   toggleBookmark: () => ipcRenderer.send(Channel.bookmarkToggle),
   openBookmark: (req) => ipcRenderer.send(Channel.bookmarkOpen, req),
+  suggest: (req) => ipcRenderer.invoke(Channel.suggest, req),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

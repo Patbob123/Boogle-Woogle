@@ -21,6 +21,7 @@ export const Channel = {
   bookmarksState: 'bookmarks:state',
   bookmarkToggle: 'bookmarks:toggle',
   bookmarkOpen: 'bookmarks:open',
+  suggest: 'omnibox:suggest',
 } as const
 
 export const NavigateRequest = z.object({
@@ -137,6 +138,22 @@ export type BookmarksBar = z.infer<typeof BookmarksBar>
 export const BookmarkOpen = z.object({ id: z.number().int() })
 export type BookmarkOpen = z.infer<typeof BookmarkOpen>
 
+export const SuggestRequest = z.object({
+  text: z.string().max(2048),
+  /** Local answers are instant; search-engine ones need the network, so they are asked for separately. */
+  source: z.enum(['local', 'search']),
+})
+export type SuggestRequest = z.infer<typeof SuggestRequest>
+
+export const Suggestion = z.object({
+  kind: z.enum(['tab', 'bookmark', 'history', 'search']),
+  title: z.string(),
+  /** Empty for search suggestions, where the title is the query. */
+  url: z.string(),
+  tabId: z.number().int().optional(),
+})
+export type Suggestion = z.infer<typeof Suggestion>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -149,6 +166,7 @@ export interface BoogleApi {
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
   appMenu(): void
+  suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
   toggleBookmark(): void
   openBookmark(req: BookmarkOpen): void

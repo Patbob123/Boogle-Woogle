@@ -7,6 +7,7 @@ import {
   HistoryGo,
   NavAction,
   NavigateRequest,
+  SuggestRequest,
   TabAction,
   WindowControl,
 } from '@boogle/protocol'
@@ -115,6 +116,12 @@ ipcMain.handle(Channel.historyList, (event, payload: unknown) => {
   const w = from(event)
   const dir = HistoryDirection.safeParse(payload)
   return w && dir.success ? w.tabs.history(dir.data) : []
+})
+
+ipcMain.handle(Channel.suggest, (event, payload: unknown) => {
+  const w = from(event)
+  const req = SuggestRequest.safeParse(payload)
+  return w && req.success ? w.suggest(req.data) : []
 })
 
 app.whenReady().then(() => {

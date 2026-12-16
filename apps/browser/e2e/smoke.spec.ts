@@ -251,3 +251,42 @@ test('bookmarks: star, bar, import and remove', async () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('omnibox suggests pages from history', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>Zanzibar notes</title>hi')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    // Keep the test offline: no search-engine suggestions.
+    await go(ui, 'boogle://settings')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.getByLabel(/suggestions from the search engine/).uncheck()
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await expect(settings.getByLabel(/suggestions from the search engine/)).not.toBeChecked()
+
+    await go(ui, `http://127.0.0.1:${port}/notes`)
+    await expect(ui.getByRole('tab').first()).toContainText('Zanzibar notes')
+    await go(ui, 'boogle://history')
+    await pageAt(app, 'boogle://history')
+    await expect(ui.locator('.display')).toContainText('boogle://history')
+
+    await ui.locator('.display').click()
+    await ui.locator('input').fill('')
+    await ui.locator('input').pressSequentially('zanzi')
+    await expect(ui.getByRole('option')).toContainText('Zanzibar notes')
+    await ui.locator('input').press('ArrowDown')
+    await ui.locator('input').press('Enter')
+    await expect(ui.locator('.display')).toContainText('/notes')
+    await expect(ui.getByRole('option')).toHaveCount(0)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

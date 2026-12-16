@@ -1,5 +1,7 @@
 <script lang="ts">
+import type { Suggestion } from '@boogle/protocol'
 import { describeUrl } from './display'
+import { ui } from './ui.svelte'
 
 let { url, loading }: { url: string; loading: boolean } = $props()
 
@@ -8,6 +10,74 @@ let draft = $state('')
 let input = $state<HTMLInputElement>()
 
 const shown = $derived(describeUrl(url))
+
+let local = $state<Suggestion[]>([])
+let remote = $state<Suggestion[]>([])
+let selected = $state(-1)
+const items = $derived([...local, ...remote])
+const open = $derived(ui.popover === 'suggest' && editing && items.length > 0)
+
+// Bumped on every keystroke, so answers to older text are dropped.
+let generation = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+
+function dismiss() {
+  generation++
+  clearTimeout(timer)
+  local = []
+  remote = []
+  selected = -1
+  if (ui.popover === 'suggest') ui.popover = null
+}
+
+function typed() {
+  const text = draft
+  const mine = ++generation
+  clearTimeout(timer)
+  selected = -1
+  if (!text.trim()) {
+    dismiss()
+    return
+  }
+  const got = (list: Suggestion[]) => {
+    if (list.length) ui.popover = 'suggest'
+  }
+  void window.boogle.suggest({ text, source: 'local' }).then((list) => {
+    if (mine !== generation) return
+    local = list
+    got(list)
+  })
+  timer = setTimeout(() => {
+    void window.boogle.suggest({ text, source: 'search' }).then((list) => {
+      if (mine !== generation) return
+      remote = list
+      got(list)
+    })
+  }, 150)
+}
+
+function choose(s: Suggestion) {
+  if (s.kind === 'tab' && s.tabId !== undefined) {
+    window.boogle.tabAction({ type: 'activate', id: s.tabId })
+  } else {
+    window.boogle.navigate({ url: s.url || s.title })
+  }
+  editing = false
+  dismiss()
+}
+
+function keydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (open) e.stopPropagation()
+    else editing = false
+    dismiss()
+  } else if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    e.preventDefault()
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    // -1 is the typed text itself, so the cycle has one extra stop.
+    selected = ((selected + 1 + step + items.length + 1) % (items.length + 1)) - 1
+  }
+}
 
 export function focus() {
   draft = url
@@ -20,8 +90,14 @@ export function focus() {
 
 function submit(e: SubmitEvent) {
   e.preventDefault()
+  const picked = open ? items[selected] : undefined
+  if (picked) {
+    choose(picked)
+    return
+  }
   if (draft.trim()) window.boogle.navigate({ url: draft })
   editing = false
+  dismiss()
 }
 </script>
 
@@ -43,8 +119,13 @@ function submit(e: SubmitEvent) {
       spellcheck="false"
       autocomplete="off"
       placeholder="Search or enter address"
-      onblur={() => (editing = false)}
-      onkeydown={(e) => e.key === 'Escape' && (editing = false)}
+      oninput={typed}
+      onclick={(e) => e.stopPropagation()}
+      onblur={() => {
+        editing = false
+        dismiss()
+      }}
+      onkeydown={keydown}
     />
   {:else}
     <button type="button" class="display" onclick={focus}>
@@ -58,7 +139,81 @@ function submit(e: SubmitEvent) {
   {#if loading}<span class="bar"></span>{/if}
 </form>
 
+{#if open}
+  <div class="suggestions" role="listbox">
+    {#each items as s, i (`${s.kind}:${s.url}:${s.title}`)}
+      <!-- mousedown would blur the input and close the list before the click lands -->
+      <button
+        type="button"
+        role="option"
+        aria-selected={i === selected}
+        class:selected={i === selected}
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => choose(s)}
+      >
+        <span class="kind">{{ tab: 'Tab', bookmark: '★', history: '↺', search: '⌕' }[s.kind]}</span>
+        <span class="title">{s.title || s.url}</span>
+        {#if s.url}<span class="url">{s.url}</span>{/if}
+      </button>
+    {/each}
+  </div>
+{/if}
+
 <style>
+  .suggestions {
+    position: fixed;
+    top: 74px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    width: min(640px, calc(100% - 24px));
+    box-sizing: border-box;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--tint-solid);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .suggestions button {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+  }
+  .suggestions button:hover,
+  .suggestions button.selected {
+    background: var(--surface-hover);
+  }
+  .kind {
+    flex: none;
+    width: 24px;
+    color: var(--text-muted);
+    font-size: 11px;
+    text-align: center;
+  }
+  .title,
+  .url {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .title {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .url {
+    min-width: 0;
+    flex: 1 2 0;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
   .omnibox {
     position: relative;
     display: flex;
