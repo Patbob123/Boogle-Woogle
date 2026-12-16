@@ -32,10 +32,13 @@ class Tab {
   /** The address last asked for, which stands in until the first navigation commits. */
   requested = ''
 
-  constructor(readonly id: number) {
+  constructor(
+    readonly id: number,
+    partition: string | undefined,
+  ) {
     this.view = new WebContentsView({
       // Untrusted content: sandboxed, isolated, no preload.
-      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, partition },
     })
     this.view.setBackgroundColor(BLANK_BG)
   }
@@ -68,6 +71,8 @@ class Tab {
 
 export interface TabManagerOptions {
   win: BaseWindow
+  /** Session partition for every tab; undefined is the user's normal profile. */
+  partition?: string
   zoom: ZoomStore
   /** Where visits are recorded; null to record nothing. */
   history: HistoryStore | null
@@ -141,7 +146,7 @@ export class TabManager {
   /** Recreate saved tabs. Only the active one loads now; the rest load when first shown. */
   restore(saved: SavedWindow): void {
     for (const s of saved.tabs) {
-      const tab = new Tab(this.nextId++)
+      const tab = new Tab(this.nextId++, this.o.partition)
       this.wire(tab)
       tab.pending = s.url
       tab.title = s.title
@@ -153,7 +158,7 @@ export class TabManager {
   }
 
   create(url?: string, opts: { activate?: boolean; index?: number } = {}): Tab {
-    const tab = new Tab(this.nextId++)
+    const tab = new Tab(this.nextId++, this.o.partition)
     this.wire(tab)
     const at = opts.index ?? this.tabs.length
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)

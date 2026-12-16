@@ -38,6 +38,15 @@ export const PageAction = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),
+  z.object({ action: z.literal('site.remove'), domain: z.string().min(1).max(255) }),
+  z.object({
+    action: z.literal('data.clear'),
+    range: z.enum(['hour', 'day', 'week', 'all']),
+    history: checkbox,
+    cookies: checkbox,
+    cache: checkbox,
+    permissions: checkbox,
+  }),
   z.object({ action: z.literal('bookmarks.remove'), id }),
   z.object({
     action: z.literal('bookmarks.folder'),

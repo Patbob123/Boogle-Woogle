@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { PageAction, type SearchEngineId } from '@boogle/protocol'
 import { dialog, protocol, type Session } from 'electron'
 import { errorPageHtml, parseErrorUrl } from './error-page'
-import { bookmarksHtml, historyHtml, newTabHtml, settingsHtml } from './pages/render'
+import { bookmarksHtml, historyHtml, newTabHtml, privacyHtml, settingsHtml } from './pages/render'
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
+import { clearData, cookieSites, removeSite } from './profile/site-data'
 import { SEARCH_ENGINES } from './url'
 
 /** Must run before the app is ready. */
@@ -48,7 +49,7 @@ async function importBookmarks(profile: Profile): Promise<void> {
   }
 }
 
-async function run(profile: Profile, a: PageAction): Promise<void> {
+async function run(profile: Profile, data: Session, a: PageAction): Promise<void> {
   switch (a.action) {
     case 'settings.save': {
       const { action: _, ...patch } = a
@@ -57,6 +58,12 @@ async function run(profile: Profile, a: PageAction): Promise<void> {
     }
     case 'history.delete':
       profile.history.delete(a.url)
+      break
+    case 'site.remove':
+      await removeSite(data, a.domain)
+      break
+    case 'data.clear':
+      await clearData(data, profile, a)
       break
     case 'bookmarks.import':
       await importBookmarks(profile)
@@ -73,8 +80,11 @@ async function run(profile: Profile, a: PageAction): Promise<void> {
   }
 }
 
-/** Serves the boogle:// pages for one session. Run once the app is ready. */
-export function handleInternalScheme(ses: Session, profile: Profile): void {
+/**
+ * Serves the boogle:// pages for one session. `data` is the session whose cookies and site data
+ * the privacy page manages (always the normal one).
+ */
+export function handleInternalScheme(ses: Session, profile: Profile, data: Session): void {
   ses.protocol.handle('boogle', async (request) => {
     const url = new URL(request.url)
     if (request.method === 'POST') {
@@ -82,7 +92,7 @@ export function handleInternalScheme(ses: Session, profile: Profile): void {
       if (fields.token !== token) return new Response('Forbidden', { status: 403 })
       const action = PageAction.safeParse(fields)
       if (!action.success) return new Response('Bad request', { status: 400 })
-      await run(profile, action.data)
+      await run(profile, data, action.data)
       return new Response(null, {
         status: 303,
         headers: { location: `boogle://${url.host}${url.pathname}` },
@@ -91,7 +101,8 @@ export function handleInternalScheme(ses: Session, profile: Profile): void {
     switch (url.host) {
       case 'newtab': {
         const engine = profile.settings.get().searchEngine
-        return page(newTabHtml(engine, profile.history.frequent()), newTabCsp(engine))
+        const top = ses === data ? profile.history.frequent() : []
+        return page(newTabHtml(engine, top), newTabCsp(engine))
       }
       case 'history': {
         const q = url.searchParams.get('q') ?? ''
@@ -99,6 +110,8 @@ export function handleInternalScheme(ses: Session, profile: Profile): void {
       }
       case 'bookmarks':
         return page(bookmarksHtml(token, profile.bookmarks.all()), PAGE_CSP)
+      case 'privacy':
+        return page(privacyHtml(token, await cookieSites(data)), PAGE_CSP)
       case 'settings':
         return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
       case 'error': {

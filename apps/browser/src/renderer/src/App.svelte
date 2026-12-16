@@ -23,7 +23,7 @@ let tabsState = $state<TabsState>({
   bookmarked: false,
 })
 let bar = $state<BookmarksBar>({ visible: false, items: [] })
-let layout = $state<WindowLayout>({ fullscreen: false, maximized: false })
+let layout = $state<WindowLayout>({ fullscreen: false, maximized: false, private: false })
 let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
 let omnibox = $state<{ focus(): void }>()
@@ -97,7 +97,7 @@ $effect(() => {
 
 <svelte:window onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized}>
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private}>
   <header class="top">
     <div class="controls">
       <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
@@ -128,6 +128,7 @@ $effect(() => {
     </div>
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
     <div class="right">
+      {#if layout.private}<span class="badge">Private</span>{/if}
       {#if /^https?:/.test(active?.url ?? '')}
         <button
           class="menu-btn star"
@@ -280,6 +281,16 @@ $effect(() => {
   }
   .prompt button:hover {
     background: var(--surface-hover);
+  }
+  .frame.private {
+    --tint: var(--tint-private);
+    border-color: var(--border-private);
+  }
+  .badge {
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--border-private);
+    font-size: 11px;
   }
   .star.on {
     color: var(--accent);

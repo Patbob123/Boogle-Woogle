@@ -377,3 +377,58 @@ test('a permission request waits for an answer, is remembered and can be reset',
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('private windows share nothing with the profile; cookies can be removed', async () => {
+  const seen: (string | undefined)[] = []
+  const server = createServer((req, res) => {
+    if (req.url === '/private') seen.push(req.headers.cookie)
+    res.writeHead(200, {
+      'content-type': 'text/html',
+      ...(req.url === '/set' ? { 'set-cookie': 'who=me; Max-Age=3600' } : {}),
+    })
+    res.end(`<title>page ${req.url}</title>hi`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  let app = await launch(home)
+  try {
+    let ui = await chromeUi(app)
+    await go(ui, `http://127.0.0.1:${port}/set`)
+    await expect(ui.getByRole('tab').first()).toContainText('page /set')
+
+    await shortcut(app, 'N', ['control', 'shift'])
+    const uis = () => app.windows().filter((w) => w.url().includes('renderer/index.html'))
+    await expect.poll(() => uis().length).toBe(2)
+    const priv = uis().find((w) => w !== ui) as Page
+    await expect(priv.getByText('Private')).toBeVisible()
+    await go(priv, `http://127.0.0.1:${port}/private`)
+    await expect(priv.getByRole('tab').first()).toContainText('page /private')
+    expect(seen).toEqual([undefined])
+
+    await go(ui, 'boogle://history')
+    const history = await pageAt(app, 'boogle://history')
+    await expect(history.getByText('page /set')).toBeVisible()
+    await expect(history.getByText('page /private')).toHaveCount(0)
+
+    await go(ui, 'boogle://privacy')
+    const privacy = await pageAt(app, 'boogle://privacy')
+    await expect(privacy.getByText('1 cookie')).toBeVisible()
+    await privacy.getByRole('button', { name: 'Remove' }).click()
+    await expect(privacy.getByText('No cookies.')).toBeVisible()
+    await privacy.getByRole('button', { name: 'Clear' }).click()
+    await go(ui, 'boogle://history')
+    const cleared = await pageAt(app, 'boogle://history')
+    await expect(cleared.getByText('Nothing here yet.')).toBeVisible()
+
+    await app.close()
+    app = await launch(home)
+    ui = await chromeUi(app)
+    await expect.poll(() => uis().length).toBe(1)
+    await expect(ui.getByText('Private')).toHaveCount(0)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

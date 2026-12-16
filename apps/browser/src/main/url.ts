@@ -24,7 +24,7 @@ export function searchUrl(query: string, engine: SearchEngineId = 'duckduckgo'):
   return `${e.action}?${e.param}=${encodeURIComponent(query)}`
 }
 
-const INTERNAL_HOSTS = new Set(['newtab', 'history', 'bookmarks', 'settings'])
+const INTERNAL_HOSTS = new Set(['newtab', 'history', 'bookmarks', 'settings', 'privacy'])
 
 /** One of boogle's own pages (not the error page, which only main may open). */
 export function isInternalPage(url: string): boolean {

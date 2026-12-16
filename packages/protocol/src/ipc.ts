@@ -37,7 +37,11 @@ export const WindowControl = z.enum(['minimize', 'maximize', 'close'])
 export type WindowControl = z.infer<typeof WindowControl>
 
 /** Pushed to the chrome UI when the window changes (fullscreen drops the inset and radius). */
-export const WindowLayout = z.object({ fullscreen: z.boolean(), maximized: z.boolean() })
+export const WindowLayout = z.object({
+  fullscreen: z.boolean(),
+  maximized: z.boolean(),
+  private: z.boolean(),
+})
 export type WindowLayout = z.infer<typeof WindowLayout>
 
 export const TabInfo = z.object({

@@ -22,8 +22,10 @@ import { isLoadable, NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
   profile: Profile
+  /** Set for a private window: the name of its in-memory session partition. */
+  partition?: string
   downloads: () => DownloadInfo[]
-  newWindow: () => void
+  newWindow: (opts?: { private: boolean }) => void
   onClosed: (w: BrowserWindowController) => void
   /** The window is about to close; its tabs still exist. */
   onClosing: (w: BrowserWindowController) => void
@@ -36,6 +38,7 @@ export class BrowserWindowController {
   readonly win: BaseWindow
   readonly chrome: WebContentsView
   readonly tabs: TabManager
+  readonly private: boolean
   readonly prompts: PromptQueue
   private shownPrompt: number | null = null
 
@@ -43,6 +46,7 @@ export class BrowserWindowController {
     private readonly deps: WindowDeps,
     restore?: SavedWindow,
   ) {
+    this.private = deps.partition !== undefined
     this.win = new BaseWindow({
       width: 1280,
       height: 800,
@@ -69,8 +73,9 @@ export class BrowserWindowController {
     this.prompts = new PromptQueue(deps.profile.permissions, () => this.syncPrompt())
     this.tabs = new TabManager({
       win: this.win,
+      partition: deps.partition,
       zoom: deps.profile.zoom,
-      history: deps.profile.history,
+      history: this.private ? null : deps.profile.history,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
       bounds: () => {
@@ -214,7 +219,7 @@ export class BrowserWindowController {
       return localSuggestions(req.text, s.tabs, s.activeId, profile)
     }
     const { searchSuggestions, searchEngine } = profile.settings.get()
-    if (!searchSuggestions) return []
+    if (!searchSuggestions || this.private) return []
     return engineSuggestions(req.text, searchEngine, (url, init) => net.fetch(url, init))
   }
 
@@ -229,10 +234,15 @@ export class BrowserWindowController {
     Menu.buildFromTemplate([
       item('New tab', 'Ctrl+T', { type: 'newTab' }),
       item('New window', 'Ctrl+N', { type: 'newWindow' }),
+      item('New private window', 'Ctrl+Shift+N', { type: 'newPrivateWindow' }),
       { type: 'separator' },
       item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
       item('Bookmarks', 'Ctrl+Shift+O', { type: 'openPage', url: 'boogle://bookmarks' }),
       item('Show or hide bookmarks bar', 'Ctrl+Shift+B', { type: 'bookmarksBar' }),
+      item('Cookies and browsing data', 'Ctrl+Shift+Delete', {
+        type: 'openPage',
+        url: 'boogle://privacy',
+      }),
       item('Settings', 'Ctrl+,', { type: 'openPage', url: 'boogle://settings' }),
     ]).popup({ window: this.win })
   }
@@ -255,6 +265,7 @@ export class BrowserWindowController {
     const layout: WindowLayout = {
       fullscreen: this.win.isFullScreen(),
       maximized: this.win.isMaximized(),
+      private: this.private,
     }
     this.send(Channel.layout, layout)
   }
@@ -305,6 +316,9 @@ export class BrowserWindowController {
         break
       case 'newWindow':
         this.deps.newWindow()
+        break
+      case 'newPrivateWindow':
+        this.deps.newWindow({ private: true })
         break
       case 'openPage':
         tabs.create(c.url)

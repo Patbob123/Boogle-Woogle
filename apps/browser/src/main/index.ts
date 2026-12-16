@@ -13,13 +13,22 @@ import {
   TabAction,
   WindowControl,
 } from '@boogle/protocol'
-import { app, type IpcMainEvent, type IpcMainInvokeEvent, ipcMain, session } from 'electron'
+import {
+  app,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  type Session,
+  session,
+} from 'electron'
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
-import { attachPermissions } from './net/permissions'
+import { attachPermissions, PermissionStore } from './net/permissions'
 import { openProfile, type Profile } from './profile'
+import { openDb } from './profile/db'
 import { type SavedWindow, SessionStore } from './profile/session'
+import { ZoomStore } from './tabs/zoom'
 import { NEWTAB_URL, resolveInput } from './url'
 import { BrowserWindowController } from './window'
 
@@ -38,24 +47,61 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
   return undefined
 }
 
-function openWindow(restore?: SavedWindow): void {
+/** Everything a session needs before tabs may use it, private ones included. */
+function setUpSession(ses: Session, sessionProfile: Profile): void {
+  // Look like stock Chrome so sites that reject "embedded browsers" don't.
+  ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
+  downloads.attach(ses)
+  attachPermissions(ses, sessionProfile.permissions, (wc, origin, kinds) => {
+    for (const w of windows) {
+      const tabId = w.tabs.idOf(wc)
+      if (tabId !== undefined) return w.prompts.ask(tabId, origin, kinds)
+    }
+    return Promise.resolve(false)
+  })
+  handleInternalScheme(ses, sessionProfile, session.defaultSession)
+}
+
+let privateCount = 0
+
+function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): void {
+  let partition: string | undefined
+  let windowProfile = profile
+  if (opts.private) {
+    // No "persist:" prefix, so the partition only ever exists in memory.
+    partition = `private-${++privateCount}`
+    const scratch = openDb(':memory:')
+    windowProfile = {
+      ...profile,
+      zoom: new ZoomStore(null),
+      permissions: new PermissionStore(scratch),
+    }
+    setUpSession(session.fromPartition(partition), windowProfile)
+  }
   const w = new BrowserWindowController(
     {
-      profile,
+      profile: windowProfile,
+      partition,
       downloads: () => downloads.list(),
-      newWindow: () => openWindow(),
+      newWindow: (o) => openWindow({ private: o?.private }),
       onTabsChanged: () => saved.touch(),
       onClosing: () => {
         // Closing the last window is quitting: keep what it had open.
         if (windows.size === 1) saved.freeze()
+        else if ([...windows].filter((x) => !x.private).length === 1) saved.flush()
       },
       onClosed: (closed) => {
         windows.delete(closed)
+        if (partition) {
+          const ses = session.fromPartition(partition)
+          void ses.clearStorageData()
+          void ses.clearCache()
+        }
         if (windows.size === 0) app.quit()
         else saved.touch()
       },
     },
-    restore,
+    opts.restore,
   )
   windows.add(w)
 }
@@ -148,28 +194,18 @@ app.on('second-instance', () => {
 })
 
 app.whenReady().then(() => {
-  // Look like stock Chrome so sites that reject "embedded browsers" don't (details in phase 2).
-  const ses = session.defaultSession
-  ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
-
   profile = openProfile(app.getPath('userData'), () => {
     for (const w of windows) w.profileChanged()
   })
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
-  downloads.attach(ses)
-  attachPermissions(ses, profile.permissions, (wc, origin, kinds) => {
-    for (const w of windows) {
-      const tabId = w.tabs.idOf(wc)
-      if (tabId !== undefined) return w.prompts.ask(tabId, origin, kinds)
-    }
-    return Promise.resolve(false)
-  })
-  handleInternalScheme(ses, profile)
-  saved = new SessionStore(profile.db, () => [...windows].flatMap((w) => w.tabs.snapshot() ?? []))
+  setUpSession(session.defaultSession, profile)
+  saved = new SessionStore(profile.db, () =>
+    [...windows].flatMap((w) => (w.private ? [] : (w.tabs.snapshot() ?? []))),
+  )
   const last = profile.settings.get().restoreSession ? saved.load() : []
-  if (last.length) for (const w of last) openWindow(w)
+  if (last.length) for (const w of last) openWindow({ restore: w })
   else openWindow()
 })
 

@@ -13,6 +13,7 @@ export type Command =
   | { type: 'find' }
   | { type: 'zoom'; action: 'in' | 'out' | 'reset' }
   | { type: 'newWindow' }
+  | { type: 'newPrivateWindow' }
   | { type: 'openPage'; url: string }
   | { type: 'bookmark' }
   | { type: 'bookmarksBar' }
@@ -42,7 +43,8 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'o' && i.shift) return { type: 'openPage', url: 'boogle://bookmarks' }
     if (key === ',') return { type: 'openPage', url: 'boogle://settings' }
     if (key === 'f' && !i.shift) return { type: 'find' }
-    if (key === 'n' && !i.shift) return { type: 'newWindow' }
+    if (key === 'n') return { type: i.shift ? 'newPrivateWindow' : 'newWindow' }
+    if (key === 'Delete' && i.shift) return { type: 'openPage', url: 'boogle://privacy' }
     if (key === '=' || key === '+') return { type: 'zoom', action: 'in' }
     if (key === '-' || key === '_') return { type: 'zoom', action: 'out' }
     if (key === '0') return { type: 'zoom', action: 'reset' }

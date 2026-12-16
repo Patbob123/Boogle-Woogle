@@ -156,6 +156,35 @@ export function bookmarksHtml(token: string, all: Bookmark[]): string {
   )
 }
 
+export function privacyHtml(token: string, sites: { domain: string; cookies: number }[]): string {
+  const check = (name: string, label: string, on = true) =>
+    `<label class="field"><span>${label}</span><input type="checkbox" name="${name}"${on ? ' checked' : ''}></label>`
+  const rows = sites
+    .map(
+      (s) => `<div class="row"><a><span>${esc(s.domain)}</span>
+      <span class="muted">${s.cookies} ${s.cookies === 1 ? 'cookie' : 'cookies'}</span></a>
+      ${form(token, 'site.remove', `${hidden('domain', s.domain)}<button>Remove</button>`)}</div>`,
+    )
+    .join('')
+  return layout(
+    'Cookies and browsing data',
+    `<h1>Clear browsing data</h1>${form(
+      token,
+      'data.clear',
+      `${check('history', 'Browsing history')}
+      <label class="field"><span>…from</span><select name="range">
+        <option value="hour">the last hour</option><option value="day">the last 24 hours</option>
+        <option value="week">the last 7 days</option><option value="all" selected>all time</option>
+      </select></label>
+      ${check('cache', 'Cached files (all time)')}
+      ${check('cookies', 'Cookies and site data (all time; signs you out of sites)', false)}
+      ${check('permissions', 'Site permissions (all time)', false)}
+      <p><button>Clear</button></p>`,
+    )}
+    <h2>Cookies by site</h2>${rows || '<p class="muted">No cookies.</p>'}`,
+  )
+}
+
 export function settingsHtml(token: string, s: Settings): string {
   const options = Object.entries(SEARCH_ENGINES)
     .map(

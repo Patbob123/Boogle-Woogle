@@ -43,6 +43,11 @@ export class SessionStore {
     this.timer = setTimeout(() => this.save(), 400)
   }
 
+  /** Save immediately, for a change that won't be visible a moment from now. */
+  flush(): void {
+    this.save()
+  }
+
   /** Save for the last time, before windows start tearing their tabs down. */
   freeze(): void {
     if (this.frozen) return
@@ -54,8 +59,11 @@ export class SessionStore {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     if (this.frozen) return
+    const windows = this.snapshot()
+    // No normal windows left (only private ones, or none): keep what was saved last.
+    if (!windows.length) return
     this.db
       .prepare('INSERT OR REPLACE INTO session (id, value) VALUES (1, ?)')
-      .run(JSON.stringify(this.snapshot()))
+      .run(JSON.stringify(windows))
   }
 }
