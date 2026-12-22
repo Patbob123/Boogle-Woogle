@@ -132,7 +132,10 @@ export class Adblock {
       getExtendedRules: false,
       ...opts,
     })
-    return r.active === false ? { css: '', scripts: [] } : { css: r.styles, scripts: r.scripts }
+    if (r.active === false) return { css: '', scripts: [] }
+    // Each script brings its own copy of shared helpers. In the page's global scope those copies
+    // would overwrite each other (and the page's own names), so give every script its own scope.
+    return { css: r.styles, scripts: r.scripts.map((s) => `(() => {\n${s}\n})()`) }
   }
 }
 

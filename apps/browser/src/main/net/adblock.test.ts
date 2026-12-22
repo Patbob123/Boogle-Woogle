@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createContext, runInContext } from 'node:vm'
 import { FiltersEngine } from '@ghostery/adblocker'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDb } from '../profile/db'
@@ -49,6 +50,32 @@ describe('Adblock', () => {
     expect(a.forContent(PAGE, { classes: ['plain'] }).css).toBe('')
     for (const junk of [null, 'x', { classes: 'sponsored' }, { ids: [1, {}, null] }])
       expect(a.forContent(PAGE, junk).css).toBe('')
+  })
+
+  it('keeps scripts that share helper names apart, and out of the global scope', async () => {
+    const scriptlet = (name: string) => ({
+      name: `${name}.js`,
+      aliases: [],
+      body: `function ${name}() { class Helper {}; globalThis.ran = [...(globalThis.ran ?? []), '${name}'] }`,
+      dependencies: ['helper.fn'],
+      executionWorld: 'MAIN',
+      requiresTrust: false,
+    })
+    const helper = { ...scriptlet('helper'), name: 'helper.fn', body: 'class Shared {}' }
+    const engine = FiltersEngine.parse('news.test##+js(one)\nnews.test##+js(two)')
+    const resources = {
+      scriptlets: [scriptlet('one'), scriptlet('two'), { ...helper, dependencies: [] }],
+      redirects: [],
+    }
+    engine.updateResources(JSON.stringify(resources), 'test')
+    const a = new Adblock(file, async () => engine.serialize())
+    await a.refresh()
+    const { scripts } = a.forPage(PAGE)
+    expect(scripts).toHaveLength(2)
+    const page = createContext({})
+    for (const s of scripts) runInContext(s, page)
+    expect([...runInContext('ran', page)].sort()).toEqual(['one', 'two'])
+    expect(runInContext('typeof Shared', page)).toBe('undefined')
   })
 
   it('saves lists for the next run and only refetches old ones', async () => {
