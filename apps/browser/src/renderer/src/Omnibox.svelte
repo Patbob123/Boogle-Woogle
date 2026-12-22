@@ -3,7 +3,7 @@ import type { Suggestion } from '@boogle/protocol'
 import { describeUrl } from './display'
 import { ui } from './ui.svelte'
 
-let { url, loading }: { url: string; loading: boolean } = $props()
+let { url, loading, blocked }: { url: string; loading: boolean; blocked: number } = $props()
 
 let editing = $state(false)
 let draft = $state('')
@@ -146,6 +146,9 @@ function submit(e: SubmitEvent) {
       {/if}
     </button>
   {/if}
+  {#if blocked > 0 && !editing}
+    <span class="blocked" title="Ads and trackers blocked on this page">{blocked > 999 ? '999+' : blocked} blocked</span>
+  {/if}
   {#if loading}<span class="bar"></span>{/if}
 </form>
 
@@ -281,6 +284,11 @@ function submit(e: SubmitEvent) {
   }
   .host {
     color: var(--text);
+  }
+  .blocked {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 11px;
   }
   .rest,
   .placeholder {

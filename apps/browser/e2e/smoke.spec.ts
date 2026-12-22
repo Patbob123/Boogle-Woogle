@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FiltersEngine } from '@ghostery/adblocker'
 import {
   type ElectronApplication,
   _electron as electron,
@@ -22,6 +23,13 @@ async function chromeUi(app: ElectronApplication): Promise<Page> {
 
 /** Every test gets its own home, so none of them touches the real boogle profile. */
 function launch(home: string): Promise<ElectronApplication> {
+  // Fresh filter lists of our own, so tests never download the real ones.
+  const dir = join(home, '.config', 'boogle')
+  if (!existsSync(join(dir, 'adblock.bin'))) {
+    mkdirSync(dir, { recursive: true })
+    const engine = FiltersEngine.parse('/ads.js$script\n###promo\n##.sponsored-box')
+    writeFileSync(join(dir, 'adblock.bin'), engine.serialize())
+  }
   return electron.launch({
     args: ['.', '--no-sandbox'],
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
@@ -245,6 +253,8 @@ test('bookmarks: star, bar, import and remove', async () => {
 
     await manager.getByRole('button', { name: 'Remove' }).first().click()
     await expect(ui.locator('.bookmarks').getByText('Keep me')).toHaveCount(0)
+    await expect(manager.getByText('Keep me')).toHaveCount(0)
+    await expect(manager.getByText('From Firefox')).toBeVisible()
   } finally {
     await app.close()
     server.close()
@@ -426,6 +436,68 @@ test('private windows share nothing with the profile; cookies can be removed', a
     ui = await chromeUi(app)
     await expect.poll(() => uis().length).toBe(1)
     await expect(ui.getByText('Private')).toHaveCount(0)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('ads are blocked, counted and hidden, and a site can be let through', async () => {
+  const asked: string[] = []
+  const server = createServer((req, res) => {
+    asked.push(req.url ?? '')
+    if (req.url === '/ads.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' })
+      res.end('document.title = "ad ran"')
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(
+      `<title>clean</title><p>article</p><div id="promo">promo</div>
+      <div class="sponsored-box">sponsored</div><script src="/ads.js"></script>`,
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  let app = await launch(home)
+  try {
+    let ui = await chromeUi(app)
+    const site = `http://127.0.0.1:${port}/`
+    await go(ui, site)
+    await expect(ui.getByText('1 blocked')).toBeVisible()
+    await expect(ui.getByRole('tab').first()).toContainText('clean')
+    expect(asked).not.toContain('/ads.js')
+    let page = await pageAt(app, site)
+    await expect(page.getByText('article')).toBeVisible()
+    await expect(page.getByText('promo')).toBeHidden()
+    await expect(page.getByText('sponsored')).toBeHidden()
+
+    // The count belongs to the page, so a reload starts it again.
+    await ui.getByLabel('Reload').click()
+    await expect.poll(() => asked.filter((u) => u === '/').length).toBe(2)
+    await expect(ui.getByText('1 blocked')).toBeVisible()
+
+    await ui.getByLabel('Site information').click()
+    await expect(ui.getByText('Ads and trackers blocked: 1')).toBeVisible()
+    await ui.getByRole('button', { name: 'Turn off here' }).click()
+    await expect(ui.getByRole('tab').first()).toContainText('ad ran')
+    await expect(ui.getByText('1 blocked')).toHaveCount(0)
+    await expect(page.getByText('promo')).toBeVisible()
+
+    // Remembered after a restart, and reversible.
+    await app.close()
+    app = await launch(home)
+    ui = await chromeUi(app)
+    await go(ui, site)
+    await expect(ui.getByRole('tab').first()).toContainText('ad ran')
+    await ui.getByLabel('Site information').click()
+    await expect(ui.getByText('Ad blocking is off for this site')).toBeVisible()
+    await ui.getByRole('button', { name: 'Turn on' }).click()
+    await expect(ui.getByText('1 blocked')).toBeVisible()
+    page = await pageAt(app, site)
+    await expect(page.getByText('promo')).toBeHidden()
   } finally {
     await app.close()
     server.close()

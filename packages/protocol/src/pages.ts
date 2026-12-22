@@ -8,6 +8,7 @@ export const Settings = z.object({
   searchSuggestions: z.boolean().default(true),
   restoreSession: z.boolean().default(true),
   showBookmarksBar: z.boolean().default(false),
+  blockAds: z.boolean().default(true),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -35,6 +36,7 @@ export const PageAction = z.discriminatedUnion('action', [
     searchSuggestions: checkbox,
     restoreSession: checkbox,
     showBookmarksBar: checkbox,
+    blockAds: checkbox,
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),

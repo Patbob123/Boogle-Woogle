@@ -1,0 +1,91 @@
+import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { FiltersEngine } from '@ghostery/adblocker'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openDb } from '../profile/db'
+import { Adblock, AdblockStore } from './adblock'
+
+const LIST =
+  '||tracker.test^$third-party\nnews.test##.house-ad\n##.sponsored\n@@||tracker.test/ok.js'
+const PAGE = 'https://www.news.test/story'
+const compile = async (list = LIST) => FiltersEngine.parse(list).serialize()
+
+let dir: string
+let file: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'boogle-adblock-'))
+  file = join(dir, 'adblock.bin')
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+describe('Adblock', () => {
+  it('lets everything through until it has lists', () => {
+    const a = new Adblock(file, () => compile())
+    expect(a.ready).toBe(false)
+    expect(a.check('https://tracker.test/t.js', 'script', PAGE)).toEqual({ block: false })
+    expect(a.forPage(PAGE)).toEqual({ css: '', scripts: [] })
+  })
+
+  it('blocks by list, honouring exceptions and first-party requests', async () => {
+    const a = new Adblock(file, () => compile())
+    await a.refresh()
+    const blocked = (url: string, from = PAGE) => a.check(url, 'script', from).block
+    expect(blocked('https://tracker.test/t.js')).toBe(true)
+    expect(blocked('https://tracker.test/ok.js')).toBe(false)
+    expect(blocked('https://tracker.test/t.js', 'https://tracker.test/')).toBe(false)
+    expect(blocked('https://news.test/app.js')).toBe(false)
+  })
+
+  it('hides site-specific and generic elements, and survives nonsense from the page', async () => {
+    const a = new Adblock(file, () => compile())
+    await a.refresh()
+    expect(a.forPage(PAGE).css).toContain('.house-ad')
+    expect(a.forPage('https://other.test/').css).not.toContain('.house-ad')
+    expect(a.forContent(PAGE, { classes: ['sponsored'] }).css).toContain('.sponsored')
+    expect(a.forContent(PAGE, { classes: ['plain'] }).css).toBe('')
+    for (const junk of [null, 'x', { classes: 'sponsored' }, { ids: [1, {}, null] }])
+      expect(a.forContent(PAGE, junk).css).toBe('')
+  })
+
+  it('saves lists for the next run and only refetches old ones', async () => {
+    await new Adblock(file, () => compile()).refresh()
+    const build = vi.fn(() => compile())
+    const a = new Adblock(file, build)
+    await a.load()
+    expect(a.ready).toBe(true)
+    await a.refresh()
+    expect(build).not.toHaveBeenCalled()
+    const old = Date.now() / 1000 - 2 * 86_400
+    utimesSync(file, old, old)
+    await a.refresh()
+    expect(build).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the old lists when an update fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await new Adblock(file, () => compile()).refresh()
+    utimesSync(file, 1, 1)
+    const a = new Adblock(file, () => Promise.reject(new Error('offline')))
+    await a.load()
+    await a.refresh()
+    expect(a.check('https://tracker.test/t.js', 'script', PAGE).block).toBe(true)
+  })
+})
+
+describe('AdblockStore', () => {
+  it('is on by default and remembers exceptions per host', () => {
+    const db = openDb(':memory:')
+    const s = new AdblockStore(db)
+    expect(s.isOn(PAGE)).toBe(true)
+    s.set('https://news.test', false)
+    expect(s.isOn(PAGE)).toBe(false)
+    expect(s.isOn('https://other.test/')).toBe(true)
+    expect(new AdblockStore(db).isOn(PAGE)).toBe(false)
+    s.set(PAGE, true)
+    expect(new AdblockStore(db).isOn(PAGE)).toBe(true)
+  })
+})

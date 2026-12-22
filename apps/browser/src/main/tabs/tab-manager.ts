@@ -10,6 +10,7 @@ import { type BaseWindow, type Input, type WebContents, WebContentsView } from '
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { Bounds } from '../layout'
+import type { PageBlocker } from '../net/adblock'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
 import { isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
@@ -20,6 +21,7 @@ import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
 const BLANK_BG = '#120c1c'
 const MAX_CLOSED = 20
 const MAX_HISTORY = 15
+const COUNT_DELAY = 250
 
 class Tab {
   readonly view: WebContentsView
@@ -27,6 +29,7 @@ class Tab {
   favicon: string | null = null
   audible = false
   pinned = false
+  blocked = 0
   /** A restored tab's address, until the tab is first shown and actually loads it. */
   pending: string | null = null
   /** The address last asked for, which stands in until the first navigation commits. */
@@ -65,6 +68,7 @@ class Tab {
       muted: this.wc.audioMuted,
       pinned: this.pinned,
       zoom: levelToPercent(this.wc.getZoomLevel()),
+      blocked: this.blocked,
     }
   }
 }
@@ -78,6 +82,7 @@ export interface TabManagerOptions {
   history: HistoryStore | null
   searchUrl: (query: string) => string
   isBookmarked: (url: string) => boolean
+  blocker: PageBlocker
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -98,6 +103,7 @@ export class TabManager {
   private nextId = 1
   private closed: string[] = []
   private notifyTimer: NodeJS.Timeout | null = null
+  private countTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly o: TabManagerOptions) {}
 
@@ -127,6 +133,17 @@ export class TabManager {
       this.notifyTimer = null
       this.o.onChange(this.state())
     }, 16)
+  }
+
+  /** A request of this page was blocked. Pages can cause hundreds, so the count updates lazily. */
+  countBlocked(wc: WebContents): void {
+    const tab = this.tabs.find((t) => t.view.webContents === wc)
+    if (!tab) return
+    tab.blocked++
+    this.countTimer ??= setTimeout(() => {
+      this.countTimer = null
+      this.notify()
+    }, COUNT_DELAY)
   }
 
   snapshot(): SavedWindow | null {
@@ -217,6 +234,7 @@ export class TabManager {
 
   /** Window is going away: release every page. */
   destroyAll(): void {
+    if (this.countTimer) clearTimeout(this.countTimer)
     for (const t of this.tabs) if (!t.wc.isDestroyed()) t.wc.close()
     this.tabs = []
     this.activeId = null
@@ -396,11 +414,17 @@ export class TabManager {
     wc.on('did-navigate', (_e, url, status) => {
       if (isLoadable(url) && status < 400) this.o.history?.add(url)
       tab.favicon = null
+      tab.blocked = 0
+      this.o.blocker.pageStarted(wc)
       this.o.onTabReset(tab.id)
       this.applyRememberedZoom(tab)
       changed()
     })
-    wc.on('dom-ready', () => this.applyRememberedZoom(tab))
+    wc.on('dom-ready', () => {
+      this.applyRememberedZoom(tab)
+      void this.o.blocker.pageParsed(wc)
+    })
+    wc.on('did-finish-load', () => void this.o.blocker.pageParsed(wc))
     wc.on('page-title-updated', (_e, title) => {
       tab.title = title
       if (isLoadable(wc.getURL())) this.o.history?.setTitle(wc.getURL(), title)

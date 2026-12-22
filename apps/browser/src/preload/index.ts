@@ -35,6 +35,7 @@ const api: BoogleApi = {
   answerPermission: (a) => ipcRenderer.send(Channel.permissionAnswer, a),
   getSiteInfo: () => ipcRenderer.invoke(Channel.siteInfo),
   resetSitePermission: (req) => ipcRenderer.send(Channel.sitePermissionReset, req),
+  setSiteAdblock: (req) => ipcRenderer.send(Channel.siteAdblock, req),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

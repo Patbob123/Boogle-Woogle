@@ -29,6 +29,7 @@ const MIGRATIONS = [
   );
   `,
   `CREATE TABLE session (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL);`,
+  `CREATE TABLE adblock_off (host TEXT PRIMARY KEY);`,
 ]
 
 export function openDb(file: string): Db {

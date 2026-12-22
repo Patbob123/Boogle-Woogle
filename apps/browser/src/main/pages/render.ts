@@ -201,6 +201,7 @@ export function settingsHtml(token: string, s: Settings): string {
       'settings.save',
       `<label class="field"><span>Search engine</span><select name="searchEngine">${options}</select></label>
       ${check('searchSuggestions', 'Show suggestions from the search engine while typing')}
+      ${check('blockAds', 'Block ads and trackers')}
       ${check('restoreSession', 'Reopen your windows and tabs on startup')}
       ${check('showBookmarksBar', 'Show the bookmarks bar')}
       <p><button>Save</button></p>`,

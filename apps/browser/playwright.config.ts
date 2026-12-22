@@ -1,3 +1,9 @@
 import { defineConfig } from '@playwright/test'
 
-export default defineConfig({ testDir: 'e2e', timeout: 30_000, reporter: 'list' })
+export default defineConfig({
+  testDir: 'e2e',
+  timeout: 30_000,
+  fullyParallel: true,
+  workers: 3,
+  reporter: 'list',
+})

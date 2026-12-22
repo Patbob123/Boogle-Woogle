@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   BookmarkOpen,
   Channel,
@@ -8,6 +9,7 @@ import {
   NavAction,
   NavigateRequest,
   PermissionAnswer,
+  SiteAdblock,
   SitePermissionReset,
   SuggestRequest,
   TabAction,
@@ -24,6 +26,8 @@ import {
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
+import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
+import { buildEngine } from './net/adblock-build'
 import { attachPermissions, PermissionStore } from './net/permissions'
 import { openProfile, type Profile } from './profile'
 import { openDb } from './profile/db'
@@ -40,6 +44,8 @@ const windows = new Set<BrowserWindowController>()
 let downloads: DownloadManager
 let profile: Profile
 let saved: SessionStore
+let lists: Adblock
+let blocker: PageBlocker
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
 function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController | undefined {
@@ -48,7 +54,7 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
 }
 
 /** Everything a session needs before tabs may use it, private ones included. */
-function setUpSession(ses: Session, sessionProfile: Profile): void {
+function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
   // Look like stock Chrome so sites that reject "embedded browsers" don't.
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
   downloads.attach(ses)
@@ -60,6 +66,15 @@ function setUpSession(ses: Session, sessionProfile: Profile): void {
     return Promise.resolve(false)
   })
   handleInternalScheme(ses, sessionProfile, session.defaultSession)
+  const pageBlocker = new PageBlocker(
+    lists,
+    sessionProfile.adblock,
+    () => profile.settings.get().blockAds,
+  )
+  pageBlocker.attach(ses, (wc) => {
+    for (const w of windows) w.tabs.countBlocked(wc)
+  })
+  return pageBlocker
 }
 
 let privateCount = 0
@@ -67,6 +82,7 @@ let privateCount = 0
 function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): void {
   let partition: string | undefined
   let windowProfile = profile
+  let windowBlocker = blocker
   if (opts.private) {
     // No "persist:" prefix, so the partition only ever exists in memory.
     partition = `private-${++privateCount}`
@@ -75,12 +91,14 @@ function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): vo
       ...profile,
       zoom: new ZoomStore(null),
       permissions: new PermissionStore(scratch),
+      adblock: new AdblockStore(scratch),
     }
-    setUpSession(session.fromPartition(partition), windowProfile)
+    windowBlocker = setUpSession(session.fromPartition(partition), windowProfile)
   }
   const w = new BrowserWindowController(
     {
       profile: windowProfile,
+      blocker: windowBlocker,
       partition,
       downloads: () => downloads.list(),
       newWindow: (o) => openWindow({ private: o?.private }),
@@ -166,6 +184,7 @@ handle(Channel.bookmarkToggle, z.undefined(), (w) => w.toggleBookmark())
 handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
 handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
+handle(Channel.siteAdblock, SiteAdblock, (w, req) => w.setSiteAdblock(req))
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
@@ -193,20 +212,26 @@ app.on('second-instance', () => {
   if (app.isReady() && profile) openWindow()
 })
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  lists = new Adblock(join(app.getPath('userData'), 'adblock.bin'), buildEngine)
+  // Before any tab exists, so restored tabs are filtered from their first request.
+  await lists.load()
   profile = openProfile(app.getPath('userData'), () => {
     for (const w of windows) w.profileChanged()
   })
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
-  setUpSession(session.defaultSession, profile)
+  blocker = setUpSession(session.defaultSession, profile)
   saved = new SessionStore(profile.db, () =>
     [...windows].flatMap((w) => (w.private ? [] : (w.tabs.snapshot() ?? []))),
   )
   const last = profile.settings.get().restoreSession ? saved.load() : []
   if (last.length) for (const w of last) openWindow({ restore: w })
   else openWindow()
+  // Without lists nothing is blocked, so get them now; an update can wait until startup is over.
+  if (lists.ready) setTimeout(() => void lists.refresh(), 15_000)
+  else void lists.refresh()
 })
 
 app.on('before-quit', () => saved?.freeze())

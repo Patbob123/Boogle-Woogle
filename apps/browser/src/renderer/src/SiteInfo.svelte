@@ -3,12 +3,20 @@ import type { SiteInfo } from '@boogle/protocol'
 import { PERMISSION_LABELS } from './display'
 import { ui } from './ui.svelte'
 
+let { blocked }: { blocked: number } = $props()
+
 let info = $state<SiteInfo | null>(null)
 
 $effect(() => {
   if (ui.popover === 'siteinfo') void window.boogle.getSiteInfo().then((i) => (info = i))
   else info = null
 })
+
+function toggleAdblock() {
+  if (!info) return
+  window.boogle.setSiteAdblock({ origin: info.origin, on: info.adblock !== 'on' })
+  ui.popover = null
+}
 
 async function reset(kind: SiteInfo['permissions'][number]['kind']) {
   if (!info) return
@@ -22,6 +30,14 @@ async function reset(kind: SiteInfo['permissions'][number]['kind']) {
   <div class="pop" onclick={(e) => e.stopPropagation()}>
     <strong>{info.origin.replace(/^https?:\/\//, '')}</strong>
     <p>{info.origin.startsWith('https:') ? 'Connection is secure' : 'Connection is not secure'}</p>
+    <div class="row">
+      {#if info.adblock === 'disabled'}
+        <span>Ad blocking is off in the settings</span>
+      {:else}
+        <span>{info.adblock === 'on' ? `Ads and trackers blocked: ${blocked}` : 'Ad blocking is off for this site'}</span>
+        <button onclick={toggleAdblock}>{info.adblock === 'on' ? 'Turn off here' : 'Turn on'}</button>
+      {/if}
+    </div>
     {#each info.permissions as p (p.kind)}
       <div class="row">
         <span>{PERMISSION_LABELS[p.kind]}: {p.allow ? 'allowed' : 'blocked'}</span>

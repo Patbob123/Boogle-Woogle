@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { AdblockStore } from '../net/adblock'
 import { PermissionStore } from '../net/permissions'
 import { ZoomStore } from '../tabs/zoom'
 import { BookmarkStore } from './bookmarks'
@@ -14,6 +15,7 @@ export interface Profile {
   settings: SettingsStore
   zoom: ZoomStore
   permissions: PermissionStore
+  adblock: AdblockStore
 }
 
 /** `onChange` runs when something the chrome UI shows (settings, bookmarks) has changed. */
@@ -25,6 +27,7 @@ export function openProfile(dir: string, onChange: () => void): Profile {
     bookmarks: new BookmarkStore(db, onChange),
     settings: new SettingsStore(db, onChange),
     permissions: new PermissionStore(db),
+    adblock: new AdblockStore(db),
     zoom: new ZoomStore(db, join(dir, 'zoom.json')),
   }
 }

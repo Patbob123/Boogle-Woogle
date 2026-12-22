@@ -4,6 +4,7 @@ import {
   Channel,
   type DownloadInfo,
   type FindAction,
+  type SiteAdblock,
   type SiteInfo,
   type SitePermissionReset,
   type Suggestion,
@@ -12,6 +13,7 @@ import {
 } from '@boogle/protocol'
 import { BaseWindow, Menu, net, type WebContents, WebContentsView } from 'electron'
 import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
+import type { PageBlocker } from './net/adblock'
 import { originOf, PromptQueue } from './net/permissions'
 import type { Profile } from './profile'
 import type { SavedWindow } from './profile/session'
@@ -22,6 +24,7 @@ import { isLoadable, NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
   profile: Profile
+  blocker: PageBlocker
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
   downloads: () => DownloadInfo[]
@@ -75,6 +78,7 @@ export class BrowserWindowController {
       win: this.win,
       partition: deps.partition,
       zoom: deps.profile.zoom,
+      blocker: deps.blocker,
       history: this.private ? null : deps.profile.history,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
@@ -145,7 +149,19 @@ export class BrowserWindowController {
 
   siteInfo(): SiteInfo | null {
     const origin = originOf(this.tabs.active?.displayUrl ?? '')
-    return origin ? { origin, permissions: this.deps.profile.permissions.forOrigin(origin) } : null
+    if (!origin) return null
+    const { permissions, settings } = this.deps.profile
+    const on = this.deps.blocker.isOn(origin)
+    return {
+      origin,
+      permissions: permissions.forOrigin(origin),
+      adblock: !settings.get().blockAds ? 'disabled' : on ? 'on' : 'off',
+    }
+  }
+
+  setSiteAdblock(req: SiteAdblock): void {
+    this.deps.profile.adblock.set(req.origin, req.on)
+    this.tabs.nav('reload', NEWTAB_URL)
   }
 
   resetSitePermission(req: SitePermissionReset): void {

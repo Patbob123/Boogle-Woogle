@@ -126,7 +126,7 @@ $effect(() => {
         onclick={() => step('forward')}>›</button>
       <button aria-label={active?.loading ? 'Stop' : 'Reload'} onclick={() => nav(active?.loading ? 'stop' : 'reload')}>{active?.loading ? '✕' : '⟳'}</button>
     </div>
-    <Omnibox bind:this={omnibox} url={active?.url ?? ''} loading={active?.loading ?? false} />
+    <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
     <div class="right">
       {#if layout.private}<span class="badge">Private</span>{/if}
       {#if /^https?:/.test(active?.url ?? '')}
@@ -162,7 +162,7 @@ $effect(() => {
       <button aria-label="Not now" onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'dismiss' })}>×</button>
     </div>
   {/if}
-  <SiteInfo />
+  <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'history' && hist}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="hist" onclick={(e) => e.stopPropagation()}>

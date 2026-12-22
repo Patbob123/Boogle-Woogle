@@ -26,6 +26,7 @@ export const Channel = {
   permissionAnswer: 'permission:answer',
   siteInfo: 'site:info',
   sitePermissionReset: 'site:permission-reset',
+  siteAdblock: 'site:adblock',
 } as const
 
 export const NavigateRequest = z.object({
@@ -55,6 +56,8 @@ export const TabInfo = z.object({
   pinned: z.boolean(),
   /** Page zoom in percent (100 = normal). */
   zoom: z.number().int(),
+  /** Ads and trackers blocked since the page was opened. */
+  blocked: z.number().int(),
 })
 export type TabInfo = z.infer<typeof TabInfo>
 
@@ -189,11 +192,16 @@ export type PermissionAnswer = z.infer<typeof PermissionAnswer>
 export const SiteInfo = z.object({
   origin: z.string(),
   permissions: z.array(z.object({ kind: PermissionKind, allow: z.boolean() })),
+  /** Ad blocking here; "disabled" means it is off for every site, in the settings. */
+  adblock: z.enum(['on', 'off', 'disabled']),
 })
 export type SiteInfo = z.infer<typeof SiteInfo>
 
 export const SitePermissionReset = z.object({ origin: z.string().max(2048), kind: PermissionKind })
 export type SitePermissionReset = z.infer<typeof SitePermissionReset>
+
+export const SiteAdblock = z.object({ origin: z.string().max(2048), on: z.boolean() })
+export type SiteAdblock = z.infer<typeof SiteAdblock>
 
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
@@ -211,6 +219,8 @@ export interface BoogleApi {
   answerPermission(a: PermissionAnswer): void
   getSiteInfo(): Promise<SiteInfo | null>
   resetSitePermission(req: SitePermissionReset): void
+  /** Turn ad blocking on or off for a site, and reload the active tab. */
+  setSiteAdblock(req: SiteAdblock): void
   suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
   toggleBookmark(): void
