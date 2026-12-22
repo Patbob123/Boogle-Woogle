@@ -26,6 +26,7 @@
   "dependencies": {
     "@boogle/protocol": "workspace:*",
     "@ghostery/adblocker": "^2.20.3",
+    "electron-chrome-extensions": "4.10.0",
     "zod": "^4.6.7"
   }
 }

@@ -3,6 +3,7 @@ import {
   type ContextMenuParams,
   clipboard,
   Menu,
+  MenuItem,
   type WebContents,
 } from 'electron'
 import { buildMenuModel, type MenuEntry } from './context-menu-model'
@@ -12,6 +13,8 @@ export interface MenuDeps {
   win: BaseWindow
   openTab(url: string, activate: boolean): void
   searchUrl(query: string): string
+  /** Items that extensions add. */
+  extra: MenuItem[]
 }
 
 /** Native context menu for a page: link, image, selection, editable and page variants. */
@@ -75,11 +78,16 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
     }
   }
 
-  Menu.buildFromTemplate(
+  const menu = Menu.buildFromTemplate(
     model.map((e) =>
       'separator' in e
         ? { type: 'separator' as const }
         : { label: e.label, enabled: e.enabled ?? true, click: () => run(e) },
     ),
-  ).popup({ window: deps.win })
+  )
+  if (deps.extra.length) {
+    menu.append(new MenuItem({ type: 'separator' }))
+    for (const item of deps.extra) menu.append(item)
+  }
+  menu.popup({ window: deps.win })
 }

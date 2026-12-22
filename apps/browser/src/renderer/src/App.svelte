@@ -2,6 +2,7 @@
 import type {
   BookmarksBar,
   DownloadInfo,
+  ExtensionButton,
   HistoryEntry,
   PermissionPrompt,
   TabsState,
@@ -26,6 +27,7 @@ let bar = $state<BookmarksBar>({ visible: false, items: [] })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false, private: false })
 let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
+let buttons = $state<ExtensionButton[]>([])
 let omnibox = $state<{ focus(): void }>()
 
 const active = $derived(tabsState.tabs.find((t) => t.id === tabsState.activeId))
@@ -41,6 +43,9 @@ $effect(() => {
     window.boogle.onDownloads((d) => {
       downloads = d
     }),
+    window.boogle.onExtensionButtons((b) => {
+      buttons = b
+    }),
     window.boogle.onPermissionPrompt((p) => {
       prompt = p
     }),
@@ -55,6 +60,12 @@ $effect(() => {
 })
 
 const nav = window.boogle.navAction
+
+function clickExtension(e: MouseEvent, id: string, button: 'main' | 'menu') {
+  e.preventDefault()
+  const right = (e.currentTarget as HTMLElement).getBoundingClientRect().right
+  window.boogle.clickExtension({ id, button, right })
+}
 
 // Long-press (or right-click) on back/forward lists the pages in that direction.
 let hist = $state<{ dir: 'back' | 'forward'; entries: HistoryEntry[] } | null>(null)
@@ -140,6 +151,18 @@ $effect(() => {
       {#if active && active.zoom !== 100}
         <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
       {/if}
+      {#each buttons as b (b.id)}
+        <button
+          class="menu-btn ext"
+          aria-label={b.title}
+          title={b.title}
+          onclick={(e) => clickExtension(e, b.id, 'main')}
+          oncontextmenu={(e) => clickExtension(e, b.id, 'menu')}
+        >
+          {#if b.icon}<img src={b.icon} alt="" />{:else}{b.title.slice(0, 1)}{/if}
+          {#if b.badge}<span class="count" style:background={b.badgeColor}>{b.badge}</span>{/if}
+        </button>
+      {/each}
       <Downloads list={downloads} />
       <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}>≡</button>
     </div>
@@ -246,6 +269,27 @@ $effect(() => {
     background: none;
     color: var(--text);
     font-size: 17px;
+  }
+  .ext {
+    position: relative;
+    flex: none;
+  }
+  .ext img {
+    display: block;
+    width: 16px;
+    height: 16px;
+    margin: auto;
+  }
+  .count {
+    position: absolute;
+    right: 0;
+    bottom: 1px;
+    padding: 0 3px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: white;
+    font-size: 9px;
+    line-height: 12px;
   }
   .prompt {
     display: flex;

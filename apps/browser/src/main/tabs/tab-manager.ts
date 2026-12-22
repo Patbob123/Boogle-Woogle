@@ -9,11 +9,12 @@ import type {
 import { type BaseWindow, type Input, type WebContents, WebContentsView } from 'electron'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
+import type { ExtensionHost } from '../extensions/host'
 import type { Bounds } from '../layout'
 import type { PageBlocker } from '../net/adblock'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
-import { isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
+import { isExtensionPage, isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
 import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
@@ -73,6 +74,8 @@ class Tab {
   }
 }
 
+const sameOrigin = (a: string, b: string): boolean => new URL(a).host === new URL(b).host
+
 export interface TabManagerOptions {
   win: BaseWindow
   /** Session partition for every tab; undefined is the user's normal profile. */
@@ -83,6 +86,8 @@ export interface TabManagerOptions {
   searchUrl: (query: string) => string
   isBookmarked: (url: string) => boolean
   blocker: PageBlocker
+  /** null in private windows. */
+  extensions: ExtensionHost | null
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -180,7 +185,7 @@ export class TabManager {
     const at = opts.index ?? this.tabs.length
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)
     const target = url ?? NEWTAB_URL
-    if (isTabUrl(target)) {
+    if (isTabUrl(target) || isExtensionPage(target)) {
       tab.requested = target
       void tab.wc.loadURL(target)
     }
@@ -205,6 +210,7 @@ export class TabManager {
     }
     this.o.win.contentView.addChildView(next.view)
     this.layout()
+    this.o.extensions?.selectTab(next.wc)
     if (next.displayUrl) next.wc.focus()
     else this.o.onBlankActive()
     this.notify()
@@ -404,6 +410,7 @@ export class TabManager {
 
   private wire(tab: Tab): void {
     const wc = tab.wc
+    this.o.extensions?.addTab(wc, this.o.win)
     const changed = () => this.notify()
     wc.on('did-start-loading', changed)
     wc.on('did-stop-loading', changed)
@@ -440,7 +447,7 @@ export class TabManager {
     })
     wc.on('did-start-navigation', (e) => {
       // Pages expect a white canvas; only the internal pages are tinted.
-      if (e.isMainFrame && isTabUrl(e.url) && !isNewTab(e.url))
+      if (e.isMainFrame && (isTabUrl(e.url) || isExtensionPage(e.url)) && !isNewTab(e.url))
         tab.view.setBackgroundColor('#ffffffff')
     })
     wc.on('will-navigate', (e, url) => {
@@ -448,6 +455,8 @@ export class TabManager {
       // Error pages link back to the new tab page; nothing else may reach boogle://.
       if (isNewTab(url) && isErrorPage(wc.getURL())) return
       if (isInternalPage(url) && isInternalPage(wc.getURL())) return
+      if (isExtensionPage(url) && isExtensionPage(wc.getURL()) && sameOrigin(url, wc.getURL()))
+        return
       e.preventDefault()
     })
     wc.on('will-redirect', (e, url) => {
@@ -490,6 +499,7 @@ export class TabManager {
       showContextMenu(wc, params, {
         win: this.o.win,
         searchUrl: this.o.searchUrl,
+        extra: this.o.extensions?.menuItems(wc, params) ?? [],
         openTab: (url, activate) => this.create(url, { activate, index: this.indexAfter(tab) }),
       }),
     )

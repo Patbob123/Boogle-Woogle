@@ -27,6 +27,8 @@ export const Channel = {
   siteInfo: 'site:info',
   sitePermissionReset: 'site:permission-reset',
   siteAdblock: 'site:adblock',
+  extensionButtons: 'extensions:buttons',
+  extensionClick: 'extensions:click',
 } as const
 
 export const NavigateRequest = z.object({
@@ -203,6 +205,25 @@ export type SitePermissionReset = z.infer<typeof SitePermissionReset>
 export const SiteAdblock = z.object({ origin: z.string().max(2048), on: z.boolean() })
 export type SiteAdblock = z.infer<typeof SiteAdblock>
 
+/** One extension's toolbar button, as it looks for the active tab. */
+export const ExtensionButton = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** A data: URL. */
+  icon: z.string().nullable(),
+  badge: z.string(),
+  badgeColor: z.string().nullable(),
+})
+export type ExtensionButton = z.infer<typeof ExtensionButton>
+
+export const ExtensionClick = z.object({
+  id: z.string().regex(/^[a-p]{32}$/),
+  button: z.enum(['main', 'menu']),
+  /** Right edge of the button, which the popup lines up with. */
+  right: z.number().min(0).max(100_000),
+})
+export type ExtensionClick = z.infer<typeof ExtensionClick>
+
 /** The API the preload exposes to the chrome UI as `window.boogle`. */
 export interface BoogleApi {
   navigate(req: NavigateRequest): void
@@ -225,6 +246,8 @@ export interface BoogleApi {
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
   toggleBookmark(): void
   openBookmark(req: BookmarkOpen): void
+  onExtensionButtons(cb: (buttons: ExtensionButton[]) => void): () => void
+  clickExtension(click: ExtensionClick): void
   downloadAction(action: DownloadAction): void
   findAction(action: FindAction): void
   onFindResult(cb: (result: FindResult) => void): () => void

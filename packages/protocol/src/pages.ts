@@ -49,6 +49,13 @@ export const PageAction = z.discriminatedUnion('action', [
     cache: checkbox,
     permissions: checkbox,
   }),
+  z.object({ action: z.literal('extensions.add') }),
+  z.object({ action: z.literal('extensions.remove'), path: z.string().min(1).max(4096) }),
+  z.object({
+    action: z.literal('extensions.enable'),
+    path: z.string().min(1).max(4096),
+    on: checkbox,
+  }),
   z.object({ action: z.literal('bookmarks.remove'), id }),
   z.object({
     action: z.literal('bookmarks.folder'),

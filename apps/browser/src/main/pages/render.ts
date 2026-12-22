@@ -185,6 +185,34 @@ export function privacyHtml(token: string, sites: { domain: string; cookies: num
   )
 }
 
+export function extensionsHtml(
+  token: string,
+  list: {
+    path: string
+    name: string
+    enabled: boolean
+    version: string | null
+    error: string | null
+  }[],
+): string {
+  const rows = list
+    .map((x) => {
+      const state = x.error ?? (x.enabled ? `Version ${x.version ?? '?'}` : 'Off')
+      const on = x.enabled ? '' : hidden('on', 'on')
+      return `<div class="row"><a><span>${esc(x.name)}</span>
+        <span class="muted">${esc(state)} · ${esc(x.path)}</span></a>
+        ${form(token, 'extensions.enable', `${hidden('path', x.path)}${on}<button>${x.enabled ? 'Turn off' : 'Turn on'}</button>`)}
+        ${form(token, 'extensions.remove', `${hidden('path', x.path)}<button>Remove</button>`)}</div>`
+    })
+    .join('')
+  return layout(
+    'Extensions',
+    `<h1>Extensions</h1>${rows || '<p class="muted">No extensions yet.</p>'}
+    <div class="bar">${form(token, 'extensions.add', '<button>Add an unpacked extension…</button>')}</div>
+    <p class="muted">Extensions don't run in private windows. Reload open pages after adding one.</p>`,
+  )
+}
+
 export function settingsHtml(token: string, s: Settings): string {
   const options = Object.entries(SEARCH_ENGINES)
     .map(

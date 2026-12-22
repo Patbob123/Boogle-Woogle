@@ -24,7 +24,14 @@ export function searchUrl(query: string, engine: SearchEngineId = 'duckduckgo'):
   return `${e.action}?${e.param}=${encodeURIComponent(query)}`
 }
 
-const INTERNAL_HOSTS = new Set(['newtab', 'history', 'bookmarks', 'settings', 'privacy'])
+const INTERNAL_HOSTS = new Set([
+  'newtab',
+  'history',
+  'bookmarks',
+  'settings',
+  'privacy',
+  'extensions',
+])
 
 /** One of boogle's own pages (not the error page, which only main may open). */
 export function isInternalPage(url: string): boolean {
@@ -34,6 +41,11 @@ export function isInternalPage(url: string): boolean {
   } catch {
     return false
   }
+}
+
+/** A page of an installed extension. Only extensions and boogle itself open these, never websites. */
+export function isExtensionPage(url: string): boolean {
+  return url.startsWith('chrome-extension://')
 }
 
 /** Can a tab be navigated here? Web pages and boogle's own pages. */

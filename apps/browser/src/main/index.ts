@@ -3,6 +3,7 @@ import {
   BookmarkOpen,
   Channel,
   DownloadAction,
+  ExtensionClick,
   FindAction,
   HistoryDirection,
   HistoryGo,
@@ -22,9 +23,12 @@ import {
   ipcMain,
   type Session,
   session,
+  type WebContents,
 } from 'electron'
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
+import { ExtensionHost } from './extensions/host'
+import { ExtensionStore } from './extensions/store'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
 import { buildEngine } from './net/adblock-build'
@@ -46,6 +50,7 @@ let profile: Profile
 let saved: SessionStore
 let lists: Adblock
 let blocker: PageBlocker
+let extensions: ExtensionHost
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
 function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController | undefined {
@@ -65,7 +70,7 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
     }
     return Promise.resolve(false)
   })
-  handleInternalScheme(ses, sessionProfile, session.defaultSession)
+  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions)
   const pageBlocker = new PageBlocker(
     lists,
     sessionProfile.adblock,
@@ -79,7 +84,9 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
 
 let privateCount = 0
 
-function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): void {
+function openWindow(
+  opts: { restore?: SavedWindow; private?: boolean; url?: string } = {},
+): BrowserWindowController {
   let partition: string | undefined
   let windowProfile = profile
   let windowBlocker = blocker
@@ -99,6 +106,7 @@ function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): vo
     {
       profile: windowProfile,
       blocker: windowBlocker,
+      extensions: opts.private ? null : extensions,
       partition,
       downloads: () => downloads.list(),
       newWindow: (o) => openWindow({ private: o?.private }),
@@ -120,8 +128,47 @@ function openWindow(opts: { restore?: SavedWindow; private?: boolean } = {}): vo
       },
     },
     opts.restore,
+    opts.url,
   )
   windows.add(w)
+  return w
+}
+
+const windowOf = (wc: WebContents) => [...windows].find((w) => w.tabs.idOf(wc) !== undefined)
+const normalWindows = () => [...windows].filter((w) => !w.private)
+
+/** What extensions can do to the browser. They only ever see normal windows. */
+function extensionHost(): ExtensionHost {
+  return new ExtensionHost(session.defaultSession, new ExtensionStore(profile.db), {
+    createTab: (url, active, windowId) => {
+      const open = normalWindows()
+      const w =
+        open.find((x) => x.win.id === windowId) ??
+        open.find((x) => x.win.isFocused()) ??
+        open[0] ??
+        openWindow()
+      return [w.tabs.create(url, { activate: active }).wc, w.win]
+    },
+    selectTab: (wc) => {
+      const w = windowOf(wc)
+      const id = w?.tabs.idOf(wc)
+      if (w && id !== undefined) w.tabs.activate(id)
+    },
+    closeTab: (wc) => {
+      const w = windowOf(wc)
+      const id = w?.tabs.idOf(wc)
+      if (w && id !== undefined) w.tabs.close(id)
+    },
+    createWindow: (url) => openWindow({ url }).win,
+    showPopup: (win, id, url, right) => {
+      normalWindows()
+        .find((w) => w.win === win)
+        ?.showPopup(id, url, right)
+    },
+    buttonsChanged: () => {
+      for (const w of normalWindows()) void w.sendButtons()
+    },
+  })
 }
 
 /** Register a handler that only runs for the chrome UI of a window, with a validated payload. */
@@ -184,6 +231,7 @@ handle(Channel.bookmarkToggle, z.undefined(), (w) => w.toggleBookmark())
 handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
 handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
+handle(Channel.extensionClick, ExtensionClick, (w, c) => w.clickExtension(c))
 handle(Channel.siteAdblock, SiteAdblock, (w, req) => w.setSiteAdblock(req))
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
@@ -222,7 +270,10 @@ app.whenReady().then(async () => {
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
+  extensions = extensionHost()
   blocker = setUpSession(session.defaultSession, profile)
+  // Also before any tab, so extensions see restored pages from the start, as in other browsers.
+  await extensions.loadAll()
   saved = new SessionStore(profile.db, () =>
     [...windows].flatMap((w) => (w.private ? [] : (w.tabs.snapshot() ?? []))),
   )

@@ -3,7 +3,15 @@ import { readFile } from 'node:fs/promises'
 import { PageAction, type SearchEngineId } from '@boogle/protocol'
 import { dialog, protocol, type Session } from 'electron'
 import { errorPageHtml, parseErrorUrl } from './error-page'
-import { bookmarksHtml, historyHtml, newTabHtml, privacyHtml, settingsHtml } from './pages/render'
+import type { ExtensionHost } from './extensions/host'
+import {
+  bookmarksHtml,
+  extensionsHtml,
+  historyHtml,
+  newTabHtml,
+  privacyHtml,
+  settingsHtml,
+} from './pages/render'
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
 import { clearData, cookieSites, removeSite } from './profile/site-data'
@@ -49,7 +57,12 @@ async function importBookmarks(profile: Profile): Promise<void> {
   }
 }
 
-async function run(profile: Profile, data: Session, a: PageAction): Promise<void> {
+async function run(
+  profile: Profile,
+  data: Session,
+  extensions: ExtensionHost,
+  a: PageAction,
+): Promise<void> {
   switch (a.action) {
     case 'settings.save': {
       const { action: _, ...patch } = a
@@ -64,6 +77,15 @@ async function run(profile: Profile, data: Session, a: PageAction): Promise<void
       break
     case 'data.clear':
       await clearData(data, profile, a)
+      break
+    case 'extensions.add':
+      await extensions.addUnpacked()
+      break
+    case 'extensions.remove':
+      extensions.remove(a.path)
+      break
+    case 'extensions.enable':
+      await extensions.setEnabled(a.path, a.on)
       break
     case 'bookmarks.import':
       await importBookmarks(profile)
@@ -84,7 +106,12 @@ async function run(profile: Profile, data: Session, a: PageAction): Promise<void
  * Serves the boogle:// pages for one session. `data` is the session whose cookies and site data
  * the privacy page manages (always the normal one).
  */
-export function handleInternalScheme(ses: Session, profile: Profile, data: Session): void {
+export function handleInternalScheme(
+  ses: Session,
+  profile: Profile,
+  data: Session,
+  extensions: ExtensionHost,
+): void {
   ses.protocol.handle('boogle', async (request) => {
     const url = new URL(request.url)
     if (request.method === 'POST') {
@@ -92,7 +119,7 @@ export function handleInternalScheme(ses: Session, profile: Profile, data: Sessi
       if (fields.token !== token) return new Response('Forbidden', { status: 403 })
       const action = PageAction.safeParse(fields)
       if (!action.success) return new Response('Bad request', { status: 400 })
-      await run(profile, data, action.data)
+      await run(profile, data, extensions, action.data)
       return new Response(null, {
         status: 303,
         headers: { location: `boogle://${url.host}${url.pathname}` },
@@ -112,6 +139,8 @@ export function handleInternalScheme(ses: Session, profile: Profile, data: Sessi
         return page(bookmarksHtml(token, profile.bookmarks.all()), PAGE_CSP)
       case 'privacy':
         return page(privacyHtml(token, await cookieSites(data)), PAGE_CSP)
+      case 'extensions':
+        return page(extensionsHtml(token, extensions.list()), PAGE_CSP)
       case 'settings':
         return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
       case 'error': {

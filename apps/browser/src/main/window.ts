@@ -3,6 +3,7 @@ import {
   type BookmarksBar,
   Channel,
   type DownloadInfo,
+  type ExtensionClick,
   type FindAction,
   type SiteAdblock,
   type SiteInfo,
@@ -11,7 +12,9 @@ import {
   type SuggestRequest,
   type WindowLayout,
 } from '@boogle/protocol'
-import { BaseWindow, Menu, net, type WebContents, WebContentsView } from 'electron'
+import { BaseWindow, Menu, net, session, type WebContents, WebContentsView } from 'electron'
+import type { ExtensionHost } from './extensions/host'
+import { ExtensionPopup } from './extensions/popup'
 import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
 import type { PageBlocker } from './net/adblock'
 import { originOf, PromptQueue } from './net/permissions'
@@ -20,11 +23,13 @@ import type { SavedWindow } from './profile/session'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
-import { isLoadable, NEWTAB_URL, searchUrl } from './url'
+import { isExtensionPage, isLoadable, NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
   profile: Profile
   blocker: PageBlocker
+  /** null in private windows. */
+  extensions: ExtensionHost | null
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
   downloads: () => DownloadInfo[]
@@ -44,10 +49,13 @@ export class BrowserWindowController {
   readonly private: boolean
   readonly prompts: PromptQueue
   private shownPrompt: number | null = null
+  private popup: ExtensionPopup | null = null
+  private lastPopup = { id: '', closedAt: 0 }
 
   constructor(
     private readonly deps: WindowDeps,
     restore?: SavedWindow,
+    url?: string,
   ) {
     this.private = deps.partition !== undefined
     this.win = new BaseWindow({
@@ -79,6 +87,7 @@ export class BrowserWindowController {
       partition: deps.partition,
       zoom: deps.profile.zoom,
       blocker: deps.blocker,
+      extensions: deps.extensions,
       history: this.private ? null : deps.profile.history,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
@@ -110,6 +119,7 @@ export class BrowserWindowController {
       this.sendLayout()
       this.send(Channel.tabsState, this.tabs.state())
       this.send(Channel.downloadsState, deps.downloads())
+      void this.sendButtons()
       this.profileChanged()
     })
 
@@ -124,6 +134,7 @@ export class BrowserWindowController {
     this.win.on('leave-full-screen', onWindowChange)
     this.win.on('close', () => deps.onClosing(this))
     this.win.on('closed', () => {
+      this.popup?.close()
       this.tabs.destroyAll()
       if (!wc.isDestroyed()) wc.close()
       deps.onClosed(this)
@@ -134,7 +145,7 @@ export class BrowserWindowController {
     else void wc.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 
     if (restore) this.tabs.restore(restore)
-    else this.tabs.create()
+    else this.tabs.create(url)
     this.layoutViews()
   }
 
@@ -145,6 +156,47 @@ export class BrowserWindowController {
     this.shownPrompt = prompt?.id ?? null
     this.send(Channel.permissionPrompt, prompt)
     this.tabs.layout()
+  }
+
+  // --- extensions ---
+
+  private buttonsAsked = 0
+
+  /** Send the toolbar buttons as they look for the active tab. */
+  async sendButtons(): Promise<void> {
+    const wc = this.tabs.active?.wc
+    if (!this.deps.extensions || !wc) return
+    const mine = ++this.buttonsAsked
+    const buttons = await this.deps.extensions.buttons(wc)
+    if (mine === this.buttonsAsked) this.send(Channel.extensionButtons, buttons)
+  }
+
+  clickExtension(c: ExtensionClick): void {
+    const wc = this.tabs.active?.wc
+    if (!this.deps.extensions || !wc) return
+    if (c.button === 'menu') this.deps.extensions.contextMenu(wc, c.id, c.right)
+    // Pressing the button already took focus from its open popup and closed it: don't reopen it.
+    else if (this.lastPopup.id !== c.id || Date.now() - this.lastPopup.closedAt > 300)
+      this.deps.extensions.click(wc, c.id, c.right)
+  }
+
+  showPopup(extensionId: string, url: string, right: number): void {
+    this.popup?.close()
+    const popup = new ExtensionPopup({
+      win: this.win,
+      session: session.defaultSession,
+      extensionId,
+      url,
+      right,
+      openTab: (u) => {
+        if (isLoadable(u) || isExtensionPage(u)) this.tabs.create(u)
+      },
+      onClosed: () => {
+        this.lastPopup = { id: extensionId, closedAt: Date.now() }
+        if (this.popup === popup) this.popup = null
+      },
+    })
+    this.popup = popup
   }
 
   siteInfo(): SiteInfo | null {
@@ -259,6 +311,10 @@ export class BrowserWindowController {
         type: 'openPage',
         url: 'boogle://privacy',
       }),
+      {
+        label: 'Extensions',
+        click: () => this.runCommand({ type: 'openPage', url: 'boogle://extensions' }),
+      },
       item('Settings', 'Ctrl+,', { type: 'openPage', url: 'boogle://settings' }),
     ]).popup({ window: this.win })
   }
@@ -272,6 +328,7 @@ export class BrowserWindowController {
   }
 
   private layoutViews(): void {
+    this.popup?.close()
     const [width = 0, height = 0] = this.win.getContentSize()
     this.chrome.setBounds({ x: 0, y: 0, width, height })
     this.tabs.layout()

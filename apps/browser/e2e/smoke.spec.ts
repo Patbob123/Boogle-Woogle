@@ -31,7 +31,9 @@ function launch(home: string): Promise<ElectronApplication> {
     writeFileSync(join(dir, 'adblock.bin'), engine.serialize())
   }
   return electron.launch({
-    args: ['.', '--no-sandbox'],
+    args: ['.'],
+    // As in real use; extension service workers don't get their APIs without it.
+    chromiumSandbox: true,
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
   })
 }
@@ -498,6 +500,101 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await expect(ui.getByText('1 blocked')).toBeVisible()
     page = await pageAt(app, site)
     await expect(page.getByText('promo')).toBeHidden()
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('an unpacked extension: add, content script, button, popup, tabs, turn off, restart', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>Host page</title><body>hi</body>')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const folder = join(import.meta.dirname, 'fixtures', 'extension')
+  let app = await launch(home)
+  try {
+    let ui = await chromeUi(app)
+    await app.evaluate(({ dialog }, path) => {
+      const g = globalThis as unknown as { asked: string }
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+      dialog.showMessageBox = async (o: unknown) => {
+        g.asked = JSON.stringify(o)
+        return { response: 1, checkboxChecked: false }
+      }
+    }, folder)
+    await go(ui, 'boogle://extensions')
+    const manage = await pageAt(app, 'boogle://extensions')
+    await manage.getByRole('button', { name: /Add an unpacked/ }).click()
+    await expect(manage.getByText('Version 1.2.3')).toBeVisible()
+    const asked = await app.evaluate(() => (globalThis as unknown as { asked: string }).asked)
+    expect(asked).toContain('Read and change your data on 127.0.0.1')
+
+    // The library's preload must not reach web pages.
+    const preloads = await app.evaluate(({ session }) =>
+      session.defaultSession.getPreloadScripts().filter((s) => s.type === 'frame'),
+    )
+    expect(preloads.map((p) => p.matches)).toEqual([['chrome-extension://*/*']])
+
+    // Page -> content script -> service worker -> badge.
+    await ui.getByLabel('New tab').click()
+    await go(ui, site)
+    const page = await pageAt(app, site)
+    await expect(page.locator('body')).toHaveAttribute('data-extension', 'worker says hi')
+    const button = ui.getByRole('button', { name: 'Test button' })
+    await expect(button).toContainText('7')
+
+    // The popup is inside our window, can use chrome.tabs, and can open its own pages.
+    const windows = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)
+    await button.click()
+    const popup = await pageAt(app, 'chrome-extension://')
+    await expect(popup.getByText('active: Host page')).toBeVisible()
+    expect(await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)).toBe(windows)
+    // Electron doesn't report preferred sizes while Playwright is attached, so report one ourselves
+    // and check that the card takes it and stays inside the window.
+    await app.evaluate(({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('/popup.html'))
+      wc?.emit('preferred-size-changed', {}, { width: 256, height: 140 })
+    })
+    const card = await app.evaluate(({ BaseWindow }) => {
+      const w = BaseWindow.getAllWindows()[0]
+      const b = w?.contentView.children.at(-1)?.getBounds()
+      return b && { ...b, room: (w?.getContentSize()[0] ?? 0) - b.x - b.width }
+    })
+    expect(card).toMatchObject({ width: 256, height: 140 })
+    expect(card?.room).toBeGreaterThanOrEqual(0)
+    await popup.getByRole('button', { name: 'Open options' }).click()
+    await expect(ui.getByRole('tab').last()).toContainText('Test options')
+    await expect(ui.getByRole('tab')).toHaveCount(3)
+
+    // A web page can't navigate itself to an extension's page.
+    const options = app
+      .windows()
+      .find((w) => w.url().endsWith('/options.html'))
+      ?.url()
+    await page.evaluate((u) => location.assign(u as string), options)
+    await page.waitForTimeout(300)
+    expect(page.url()).toBe(site)
+
+    // Still there after a restart; restored background tabs stay unloaded.
+    await app.close()
+    app = await launch(home)
+    ui = await chromeUi(app)
+    await expect(ui.getByRole('button', { name: 'Test button' })).toBeVisible()
+    await expect(ui.getByRole('tab')).toHaveCount(3)
+    expect(app.windows().filter((w) => w.url() === site)).toHaveLength(0)
+
+    await go(ui, 'boogle://extensions')
+    const again = await pageAt(app, 'boogle://extensions')
+    await again.getByRole('button', { name: 'Turn off' }).click()
+    await expect(ui.getByRole('button', { name: 'Test button' })).toHaveCount(0)
+    await again.getByRole('button', { name: 'Remove' }).click()
+    await expect(again.getByText('No extensions yet.')).toBeVisible()
+    expect(existsSync(join(folder, 'manifest.json'))).toBe(true)
   } finally {
     await app.close()
     server.close()
