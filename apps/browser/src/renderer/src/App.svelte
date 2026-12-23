@@ -109,7 +109,7 @@ $effect(() => {
 
 <svelte:window onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private}>
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null}>
   <header class="top">
     <div class="controls">
       <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
@@ -231,6 +231,21 @@ $effect(() => {
     gap: 14px;
     padding: 0 12px;
     -webkit-app-region: drag;
+  }
+  /* The empty parts of the bars move the window; a double click there maximizes it. */
+  .toolbar,
+  .bookmarks {
+    -webkit-app-region: drag;
+  }
+  .toolbar :global(button),
+  .toolbar :global(form),
+  .toolbar :global(input),
+  .bookmarks button {
+    -webkit-app-region: no-drag;
+  }
+  /* Drag areas swallow clicks, and a click outside has to close the popover. */
+  .frame.popover :is(.top, .toolbar, .bookmarks) {
+    -webkit-app-region: no-drag;
   }
   .controls {
     display: flex;

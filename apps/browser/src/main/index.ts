@@ -32,6 +32,7 @@ import { ExtensionStore } from './extensions/store'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
 import { buildEngine } from './net/adblock-build'
+import { BlockStats } from './net/block-stats'
 import { attachPermissions, PermissionStore } from './net/permissions'
 import { openProfile, type Profile } from './profile'
 import { openDb } from './profile/db'
@@ -77,6 +78,7 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
     () => profile.settings.get().blockAds,
   )
   pageBlocker.attach(ses, (wc) => {
+    sessionProfile.blocked.add()
     for (const w of windows) w.tabs.countBlocked(wc)
   })
   return pageBlocker
@@ -99,6 +101,7 @@ function openWindow(
       zoom: new ZoomStore(null),
       permissions: new PermissionStore(scratch),
       adblock: new AdblockStore(scratch),
+      blocked: new BlockStats(scratch),
     }
     windowBlocker = setUpSession(session.fromPartition(partition), windowProfile)
   }
@@ -297,7 +300,10 @@ app.whenReady().then(async () => {
   setInterval(() => void extensions.checkForUpdates(), 6 * 3_600_000)
 })
 
-app.on('before-quit', () => saved?.freeze())
+app.on('before-quit', () => {
+  saved?.freeze()
+  profile?.blocked.flush()
+})
 
 // Certificate errors are never bypassed: deny, and the tab shows an error page instead.
 app.on('certificate-error', (event, _wc, _url, _error, _cert, callback) => {

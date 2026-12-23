@@ -123,7 +123,8 @@ function item(fn: () => void) {
     gap: 4px;
     min-width: 0;
     flex: 1;
-    -webkit-app-region: no-drag;
+    /* However many tabs there are, some bar stays free to drag the window by. */
+    padding-right: 40px;
   }
   .tab,
   .tile,
@@ -135,6 +136,7 @@ function item(fn: () => void) {
     color: var(--text-muted);
     font: inherit;
     cursor: default;
+    -webkit-app-region: no-drag;
     transition: background 0.1s, color 0.1s;
   }
   .tab {

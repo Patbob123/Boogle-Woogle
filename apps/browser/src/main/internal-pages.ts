@@ -1,21 +1,20 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { PageAction, type SearchEngineId } from '@boogle/protocol'
+import { PageAction } from '@boogle/protocol'
 import { dialog, protocol, type Session } from 'electron'
 import { errorPageHtml, parseErrorUrl } from './error-page'
 import type { ExtensionHost } from './extensions/host'
+import { newTabCsp, newTabHtml } from './pages/newtab'
 import {
   bookmarksHtml,
   extensionsHtml,
   historyHtml,
-  newTabHtml,
   privacyHtml,
   settingsHtml,
 } from './pages/render'
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
 import { clearData, cookieSites, removeSite } from './profile/site-data'
-import { SEARCH_ENGINES } from './url'
 
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
@@ -27,8 +26,6 @@ export function registerInternalScheme(): void {
 const ERROR_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"
 const PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-const newTabCsp = (engine: SearchEngineId) =>
-  `default-src 'none'; style-src 'unsafe-inline'; form-action ${new URL(SEARCH_ENGINES[engine].action).origin}; base-uri 'none'; frame-ancestors 'none'`
 
 function page(html: string, csp: string): Response {
   return new Response(html, {
@@ -132,7 +129,7 @@ export function handleInternalScheme(
       case 'newtab': {
         const engine = profile.settings.get().searchEngine
         const top = ses === data ? profile.history.frequent() : []
-        return page(newTabHtml(engine, top), newTabCsp(engine))
+        return page(newTabHtml(engine, top, profile.blocked.counts()), newTabCsp(engine))
       }
       case 'history': {
         const q = url.searchParams.get('q') ?? ''

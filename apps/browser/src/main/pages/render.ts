@@ -1,4 +1,4 @@
-import type { SearchEngineId, Settings } from '@boogle/protocol'
+import type { Settings } from '@boogle/protocol'
 import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
 import { SEARCH_ENGINES } from '../url'
@@ -52,36 +52,6 @@ const hidden = (name: string, value: string | number) =>
 /** A form that posts one action back to the internal page it is on. */
 function form(token: string, action: string, inner: string, path = ''): string {
   return `<form method="post" action="/${path}">${hidden('token', token)}${hidden('action', action)}${inner}</form>`
-}
-
-export function newTabHtml(engine: SearchEngineId, top: HistoryRow[]): string {
-  const e = SEARCH_ENGINES[engine]
-  const tiles = top
-    .map((r) => {
-      const name = r.title || new URL(r.url).hostname
-      return `<a class="tile" href="${esc(r.url)}" title="${esc(r.url)}">${esc(name)}</a>`
-    })
-    .join('')
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>New tab</title>
-<style>
-  html,body{height:100%;margin:0}
-  body{display:grid;place-items:center;background:#120c1c;color:#e8d9f0;font:15px system-ui,sans-serif}
-  main{width:min(560px,86vw);text-align:center}
-  h1{font-weight:500;font-size:28px;margin:0 0 22px;letter-spacing:.3px;opacity:.9}
-  input{width:100%;box-sizing:border-box;height:44px;padding:0 22px;border:1px solid rgba(255,255,255,.1);
-    border-radius:999px;background:rgba(255,255,255,.07);color:inherit;font:inherit;outline:none}
-  input:focus{border-color:#ff6ec7}
-  input::placeholder{color:rgba(232,217,240,.5)}
-  nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:22px}
-  .tile{max-width:160px;padding:7px 14px;border-radius:999px;background:rgba(255,255,255,.05);color:inherit;
-    font-size:12px;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .tile:hover{background:rgba(255,255,255,.12)}
-</style></head>
-<body><main><h1>Boogle Woogle</h1>
-<form action="${esc(e.action)}" method="get">
-<input name="${esc(e.param)}" placeholder="Search the web" autocomplete="off" autofocus></form>
-<nav>${tiles}</nav></main></body></html>`
 }
 
 export function historyHtml(token: string, query: string, rows: HistoryRow[]): string {

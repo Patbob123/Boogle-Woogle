@@ -32,6 +32,7 @@ const MIGRATIONS = [
   `CREATE TABLE adblock_off (host TEXT PRIMARY KEY);`,
   `CREATE TABLE extensions (path TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL);`,
   `ALTER TABLE extensions ADD COLUMN store_id TEXT; ALTER TABLE extensions ADD COLUMN next_path TEXT;`,
+  `CREATE TABLE blocked (day TEXT PRIMARY KEY, count INTEGER NOT NULL);`,
 ]
 
 export function openDb(file: string): Db {

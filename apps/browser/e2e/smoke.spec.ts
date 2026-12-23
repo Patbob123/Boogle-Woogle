@@ -56,6 +56,19 @@ test('window opens, tabs open and close from the chrome UI', async () => {
     await expect(ui.getByRole('tab')).toHaveCount(2)
     await ui.getByRole('tab').last().getByLabel('Close tab').click()
     await expect(ui.getByRole('tab')).toHaveCount(1)
+
+    // The bars move the window, their controls don't, and an open popover gets every click.
+    const region = (selector: string) =>
+      ui
+        .locator(selector)
+        .first()
+        .evaluate((e) => getComputedStyle(e).getPropertyValue('-webkit-app-region'))
+    for (const bar of ['.top', '.strip', '.toolbar']) expect(await region(bar)).toBe('drag')
+    for (const control of ['.tab', '.new', '.controls', '.omnibox', '.menu-btn'])
+      expect(await region(control)).toBe('no-drag')
+    await ui.getByRole('tab').click({ button: 'right' })
+    await expect(ui.getByRole('menu')).toBeVisible()
+    for (const bar of ['.top', '.toolbar']) expect(await region(bar)).toBe('no-drag')
   } finally {
     await app.close()
     rmSync(home, { recursive: true, force: true })
@@ -187,6 +200,14 @@ test('find in page, zoom, error page and a second window', async () => {
 })
 
 /** The page view currently showing a URL that starts with `prefix`. */
+/** Open the site popover. It closes when its window loses focus, which parallel test windows cause. */
+async function siteInfo(ui: Page, text: string) {
+  await expect(async () => {
+    await ui.getByLabel('Site information').click()
+    await expect(ui.getByText(text)).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
+}
+
 async function pageAt(app: ElectronApplication, prefix: string): Promise<Page> {
   await expect.poll(() => app.windows().some((w) => w.url().startsWith(prefix))).toBe(true)
   return app.windows().find((w) => w.url().startsWith(prefix)) as Page
@@ -381,8 +402,7 @@ test('a permission request waits for an answer, is remembered and can be reset',
     await expect(tab).toContainText('got denied')
     await expect(prompt).toHaveCount(0)
 
-    await ui.getByLabel('Site information').click()
-    await expect(ui.getByText('Notifications: blocked')).toBeVisible()
+    await siteInfo(ui, 'Notifications: blocked')
     await ui.getByRole('button', { name: 'Reset' }).click()
     await expect(ui.getByText('No permissions granted or blocked.')).toBeVisible()
     await ui.keyboard.press('Escape')
@@ -489,8 +509,7 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await expect.poll(() => asked.filter((u) => u === '/').length).toBe(2)
     await expect(ui.getByText('1 blocked')).toBeVisible()
 
-    await ui.getByLabel('Site information').click()
-    await expect(ui.getByText('Ads and trackers blocked: 1')).toBeVisible()
+    await siteInfo(ui, 'Ads and trackers blocked: 1')
     await ui.getByRole('button', { name: 'Turn off here' }).click()
     await expect(ui.getByRole('tab').first()).toContainText('ad ran')
     await expect(ui.getByText('1 blocked')).toHaveCount(0)
@@ -500,10 +519,15 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await app.close()
     app = await launch(home)
     ui = await chromeUi(app)
+    // The new tab page has the total from before the restart, and its clock may run.
+    await ui.getByLabel('New tab').click()
+    const start = await pageAt(app, 'boogle://newtab')
+    await expect(start.locator('dd').last()).toHaveText('2')
+    expect(await start.evaluate('typeof tick')).toBe('function')
+    await ui.getByRole('tab').last().getByLabel('Close tab').click()
     await go(ui, site)
     await expect(ui.getByRole('tab').first()).toContainText('ad ran')
-    await ui.getByLabel('Site information').click()
-    await expect(ui.getByText('Ad blocking is off for this site')).toBeVisible()
+    await siteInfo(ui, 'Ad blocking is off for this site')
     await ui.getByRole('button', { name: 'Turn on' }).click()
     await expect(ui.getByText('1 blocked')).toBeVisible()
     page = await pageAt(app, site)
