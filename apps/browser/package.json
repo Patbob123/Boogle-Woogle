@@ -27,6 +27,7 @@
     "@boogle/protocol": "workspace:*",
     "@ghostery/adblocker": "^2.20.3",
     "electron-chrome-extensions": "4.10.0",
+    "fflate": "^0.8.4",
     "zod": "^4.6.7"
   }
 }

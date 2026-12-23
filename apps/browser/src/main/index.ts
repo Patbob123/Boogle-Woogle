@@ -27,7 +27,7 @@ import {
 } from 'electron'
 import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
-import { ExtensionHost } from './extensions/host'
+import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
@@ -139,7 +139,7 @@ const normalWindows = () => [...windows].filter((w) => !w.private)
 
 /** What extensions can do to the browser. They only ever see normal windows. */
 function extensionHost(): ExtensionHost {
-  return new ExtensionHost(session.defaultSession, new ExtensionStore(profile.db), {
+  const hooks: BrowserHooks = {
     createTab: (url, active, windowId) => {
       const open = normalWindows()
       const w =
@@ -168,7 +168,16 @@ function extensionHost(): ExtensionHost {
     buttonsChanged: () => {
       for (const w of normalWindows()) void w.sendButtons()
     },
-  })
+    storeChanged: () => {
+      for (const w of normalWindows()) w.tabs.notify()
+    },
+  }
+  return new ExtensionHost(
+    session.defaultSession,
+    new ExtensionStore(profile.db),
+    hooks,
+    join(app.getPath('userData'), 'Extensions'),
+  )
 }
 
 /** Register a handler that only runs for the chrome UI of a window, with a validated payload. */
@@ -232,6 +241,7 @@ handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
 handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
 handle(Channel.extensionClick, ExtensionClick, (w, c) => w.clickExtension(c))
+handle(Channel.storeAdd, z.undefined(), (w) => w.addStoreExtension())
 handle(Channel.siteAdblock, SiteAdblock, (w, req) => w.setSiteAdblock(req))
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
@@ -283,6 +293,8 @@ app.whenReady().then(async () => {
   // Without lists nothing is blocked, so get them now; an update can wait until startup is over.
   if (lists.ready) setTimeout(() => void lists.refresh(), 15_000)
   else void lists.refresh()
+  setTimeout(() => void extensions.checkForUpdates(), 60_000)
+  setInterval(() => void extensions.checkForUpdates(), 6 * 3_600_000)
 })
 
 app.on('before-quit', () => saved?.freeze())

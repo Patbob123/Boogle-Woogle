@@ -84,6 +84,9 @@ async function run(
     case 'extensions.remove':
       extensions.remove(a.path)
       break
+    case 'extensions.update':
+      await extensions.approveUpdate(a.path)
+      break
     case 'extensions.enable':
       await extensions.setEnabled(a.path, a.on)
       break

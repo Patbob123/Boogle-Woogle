@@ -39,6 +39,7 @@ const api: BoogleApi = {
   setSiteAdblock: (req) => ipcRenderer.send(Channel.siteAdblock, req),
   onExtensionButtons: (cb) => listen<ExtensionButton[]>(Channel.extensionButtons, cb),
   clickExtension: (click) => ipcRenderer.send(Channel.extensionClick, click),
+  addStoreExtension: () => ipcRenderer.send(Channel.storeAdd),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),
   onFindResult: (cb) => listen<FindResult>(Channel.findResult, cb),

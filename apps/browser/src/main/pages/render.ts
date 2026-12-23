@@ -193,14 +193,24 @@ export function extensionsHtml(
     enabled: boolean
     version: string | null
     error: string | null
+    storeId: string | null
+    update: string | null
   }[],
 ): string {
   const rows = list
     .map((x) => {
       const state = x.error ?? (x.enabled ? `Version ${x.version ?? '?'}` : 'Off')
       const on = x.enabled ? '' : hidden('on', 'on')
+      const source = x.storeId ? 'Chrome Web Store' : x.path
+      const update = x.update
+        ? form(
+            token,
+            'extensions.update',
+            `${hidden('path', x.path)}<button>Version ${esc(x.update)} wants more access…</button>`,
+          )
+        : ''
       return `<div class="row"><a><span>${esc(x.name)}</span>
-        <span class="muted">${esc(state)} · ${esc(x.path)}</span></a>
+        <span class="muted">${esc(state)} · ${esc(source)}</span></a>${update}
         ${form(token, 'extensions.enable', `${hidden('path', x.path)}${on}<button>${x.enabled ? 'Turn off' : 'Turn on'}</button>`)}
         ${form(token, 'extensions.remove', `${hidden('path', x.path)}<button>Remove</button>`)}</div>`
     })
@@ -209,6 +219,8 @@ export function extensionsHtml(
     'Extensions',
     `<h1>Extensions</h1>${rows || '<p class="muted">No extensions yet.</p>'}
     <div class="bar">${form(token, 'extensions.add', '<button>Add an unpacked extension…</button>')}</div>
+    <p class="muted">To add one from the <a href="https://chromewebstore.google.com/" style="text-decoration:underline">Chrome Web Store</a>,
+    open its page there and press “Add to Boogle” in the toolbar. Those are kept up to date.</p>
     <p class="muted">Extensions don't run in private windows. Reload open pages after adding one.</p>`,
   )
 }

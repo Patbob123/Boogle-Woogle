@@ -180,6 +180,10 @@ export class BrowserWindowController {
       this.deps.extensions.click(wc, c.id, c.right)
   }
 
+  addStoreExtension(): void {
+    void this.deps.extensions?.addFromStore(this.tabs.active?.displayUrl ?? '')
+  }
+
   showPopup(extensionId: string, url: string, right: number): void {
     this.popup?.close()
     const popup = new ExtensionPopup({

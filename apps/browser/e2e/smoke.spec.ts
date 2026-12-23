@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -598,6 +606,100 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
   } finally {
     await app.close()
     server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+/** Uses the real Chrome Web Store, so it only runs when asked: `BOOGLE_LIVE=1 pnpm test:e2e -g "Web Store"`. */
+test('Chrome Web Store: add, update, approve an update, remove', async () => {
+  test.skip(!process.env.BOOGLE_LIVE, 'needs the internet')
+  test.setTimeout(240_000)
+  const BITWARDEN = 'nngceckbapebfimnlniiiahkandclblb'
+  const DARK_READER = 'eimadpbcbfnmbkopoojfekhnkhdbieeh'
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const dir = (id: string) => join(home, '.config', 'boogle', 'Extensions', id)
+  const copies = (id: string) => (existsSync(dir(id)) ? readdirSync(dir(id)) : [])
+  /** Make the installed copy look older than it is. */
+  const age = (id: string, change: (m: Record<string, unknown>) => void) => {
+    const file = join(dir(id), copies(id)[0] as string, 'manifest.json')
+    const m = JSON.parse(readFileSync(file, 'utf8'))
+    change(m)
+    writeFileSync(file, JSON.stringify({ ...m, version: '0.0.1' }))
+  }
+  const start = async () => {
+    const app = await launch(home)
+    const ui = await chromeUi(app)
+    await app.evaluate(({ dialog }) => {
+      const g = globalThis as unknown as { asked: string[] }
+      g.asked = []
+      dialog.showErrorBox = (...a) => void g.asked.push(`error: ${a.join(' ')}`)
+      dialog.showMessageBox = async (o: unknown) => {
+        g.asked.push(JSON.stringify(o))
+        return { response: 1, checkboxChecked: false }
+      }
+    })
+    return { app, ui }
+  }
+  const asked = (app: ElectronApplication) =>
+    app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked)
+
+  let { app, ui } = await start()
+  try {
+    for (const [slug, id] of [
+      ['bitwarden', BITWARDEN],
+      ['dark-reader', DARK_READER],
+    ]) {
+      await go(ui, `https://chromewebstore.google.com/detail/${slug}/${id}`)
+      await ui.getByRole('button', { name: 'Add to Boogle' }).click({ timeout: 20_000 })
+      await expect(ui.getByRole('button', { name: 'Added' })).toBeVisible({ timeout: 60_000 })
+    }
+    const prompts = await asked(app)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toContain('Add “Bitwarden')
+    // The unpacked copies keep the IDs they have in the store.
+    const ids = await app.evaluate(({ session }) =>
+      session.defaultSession.extensions.getAllExtensions().map((e) => e.id),
+    )
+    expect(ids.sort()).toEqual([DARK_READER, BITWARDEN].sort())
+
+    await app.close()
+    age(DARK_READER, () => {})
+    age(BITWARDEN, (m) => {
+      m.permissions = []
+    })
+    ;({ app, ui } = await start())
+    // The first check is a minute after startup.
+    await expect.poll(() => copies(DARK_READER).length, { timeout: 120_000 }).toBe(2)
+    await expect.poll(() => copies(BITWARDEN).length, { timeout: 60_000 }).toBe(2)
+    await expect
+      .poll(
+        async () => {
+          await go(ui, 'boogle://extensions')
+          const p = await pageAt(app, 'boogle://extensions')
+          return p.getByRole('button', { name: /wants more access/ }).count()
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(1)
+
+    await app.close()
+    ;({ app, ui } = await start())
+    await go(ui, 'boogle://extensions')
+    const manage = await pageAt(app, 'boogle://extensions')
+    // Dark Reader updated by itself; Bitwarden waits for approval.
+    await expect(manage.getByText('Version 0.0.1')).toHaveCount(1)
+    await expect.poll(() => copies(DARK_READER).length).toBe(1)
+    await manage.getByRole('button', { name: /wants more access/ }).click()
+    await expect(manage.getByText('Version 0.0.1')).toHaveCount(0)
+    expect((await asked(app)).join()).toContain('Update “Bitwarden')
+    await expect.poll(() => copies(BITWARDEN).length).toBe(1)
+
+    await manage.getByRole('button', { name: 'Remove' }).first().click()
+    await manage.getByRole('button', { name: 'Remove' }).first().click()
+    await expect(manage.getByText('No extensions yet.')).toBeVisible()
+    await expect.poll(() => [...copies(BITWARDEN), ...copies(DARK_READER)]).toEqual([])
+  } finally {
+    await app.close()
     rmSync(home, { recursive: true, force: true })
   }
 })

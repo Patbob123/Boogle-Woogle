@@ -22,6 +22,7 @@ let tabsState = $state<TabsState>({
   canGoBack: false,
   canGoForward: false,
   bookmarked: false,
+  storeOffer: null,
 })
 let bar = $state<BookmarksBar>({ visible: false, items: [] })
 let layout = $state<WindowLayout>({ fullscreen: false, maximized: false, private: false })
@@ -151,6 +152,12 @@ $effect(() => {
       {#if active && active.zoom !== 100}
         <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
       {/if}
+      {#if tabsState.storeOffer}
+        {@const offer = tabsState.storeOffer}
+        <button class="store" disabled={offer.state !== 'add'} onclick={() => window.boogle.addStoreExtension()}>
+          {#if offer.state === 'add'}Add to Boogle{:else if offer.state === 'added'}Added{:else}Adding… {Math.round(offer.progress * 100)}%{/if}
+        </button>
+      {/if}
       {#each buttons as b (b.id)}
         <button
           class="menu-btn ext"
@@ -269,6 +276,22 @@ $effect(() => {
     background: none;
     color: var(--text);
     font-size: 17px;
+  }
+  .store {
+    flex: none;
+    height: 24px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--tint-solid);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .store:disabled {
+    background: var(--surface);
+    color: var(--text-muted);
   }
   .ext {
     position: relative;

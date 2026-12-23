@@ -29,6 +29,7 @@ export const Channel = {
   siteAdblock: 'site:adblock',
   extensionButtons: 'extensions:buttons',
   extensionClick: 'extensions:click',
+  storeAdd: 'extensions:store-add',
 } as const
 
 export const NavigateRequest = z.object({
@@ -63,6 +64,14 @@ export const TabInfo = z.object({
 })
 export type TabInfo = z.infer<typeof TabInfo>
 
+/** The "Add to Boogle" button on an extension's Chrome Web Store page. */
+export const StoreOffer = z.object({
+  state: z.enum(['add', 'adding', 'added']),
+  /** Download progress, 0 to 1. */
+  progress: z.number(),
+})
+export type StoreOffer = z.infer<typeof StoreOffer>
+
 /** Everything the chrome UI needs to draw the tab strip and the toolbar. */
 export const TabsState = z.object({
   tabs: z.array(TabInfo),
@@ -71,6 +80,8 @@ export const TabsState = z.object({
   canGoForward: z.boolean(),
   /** Is the active page bookmarked? */
   bookmarked: z.boolean(),
+  /** null unless the active page is an extension in the Chrome Web Store. */
+  storeOffer: StoreOffer.nullable(),
 })
 export type TabsState = z.infer<typeof TabsState>
 
@@ -248,6 +259,8 @@ export interface BoogleApi {
   openBookmark(req: BookmarkOpen): void
   onExtensionButtons(cb: (buttons: ExtensionButton[]) => void): () => void
   clickExtension(click: ExtensionClick): void
+  /** Install the extension whose Web Store page is open. */
+  addStoreExtension(): void
   downloadAction(action: DownloadAction): void
   findAction(action: FindAction): void
   onFindResult(cb: (result: FindResult) => void): () => void

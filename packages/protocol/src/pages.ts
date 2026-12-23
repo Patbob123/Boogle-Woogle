@@ -51,6 +51,7 @@ export const PageAction = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('extensions.add') }),
   z.object({ action: z.literal('extensions.remove'), path: z.string().min(1).max(4096) }),
+  z.object({ action: z.literal('extensions.update'), path: z.string().min(1).max(4096) }),
   z.object({
     action: z.literal('extensions.enable'),
     path: z.string().min(1).max(4096),

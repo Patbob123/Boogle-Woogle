@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CHROME_HEIGHT, INSET, popupBounds } from '../layout'
 import { openDb } from '../profile/db'
-import { badgeColor, describeAccess, summarizeManifest } from './describe'
-import { ExtensionStore } from './store'
+import { badgeColor, describeAccess, summarizeManifest, translatedName } from './describe'
+import { type ExtensionRow, ExtensionStore } from './store'
 
 describe('summarizeManifest', () => {
   it('says what an extension can do', () => {
@@ -26,10 +26,33 @@ describe('summarizeManifest', () => {
       expect(summarizeManifest(bad)).toBeNull()
   })
 
+  it('refuses themes and Chrome apps', () => {
+    const base = { manifest_version: 3, name: 'X', version: '1' }
+    for (const kind of [{ theme: {} }, { app: {} }])
+      expect(summarizeManifest(JSON.stringify({ ...base, ...kind }))).toBeNull()
+  })
+
+  it('lists permissions it has no words for, but not the harmless ones', () => {
+    expect(describeAccess(['storage', 'vpnProvider'], [])).toEqual(['Use “vpnProvider”'])
+  })
+
   it('names the sites when access is limited', () => {
     expect(describeAccess([], ['https://a.test/*', 'https://*.b.test/x'])).toEqual([
       'Read and change your data on a.test, *.b.test',
     ])
+  })
+})
+
+describe('translatedName', () => {
+  it('points at the message file, only inside _locales', () => {
+    const of = (name: string, default_locale?: string) =>
+      translatedName(JSON.stringify({ name, default_locale }))
+    expect(of('__MSG_extName__', 'en')).toEqual({
+      key: 'extname',
+      file: '_locales/en/messages.json',
+    })
+    expect(of('Plain', 'en')).toBeNull()
+    expect(of('__MSG_extName__', '../..')).toBeNull()
   })
 })
 
@@ -43,17 +66,35 @@ describe('badgeColor', () => {
 })
 
 describe('ExtensionStore', () => {
+  const row = (path: string, name: string, more: Partial<ExtensionRow> = {}): ExtensionRow => ({
+    path,
+    name,
+    enabled: true,
+    storeId: null,
+    nextPath: null,
+    ...more,
+  })
+
   it('keeps a list by folder', () => {
     const s = new ExtensionStore(openDb(':memory:'))
-    s.put({ path: '/b', name: 'beta', enabled: true })
-    s.put({ path: '/a', name: 'Alpha', enabled: true })
-    s.put({ path: '/b', name: 'beta', enabled: false })
+    s.put(row('/b', 'beta'))
+    s.put(row('/a', 'Alpha'))
+    s.put(row('/b', 'beta', { enabled: false }))
     expect(s.all().map((r) => [r.name, r.enabled])).toEqual([
       ['Alpha', true],
       ['beta', false],
     ])
     s.remove('/a')
     expect(s.get('/a')).toBeUndefined()
+  })
+
+  it('puts a downloaded update in place', () => {
+    const s = new ExtensionStore(openDb(':memory:'))
+    s.put(row('/old', 'X', { storeId: 'abc', nextPath: '/new', enabled: false }))
+    const placed = s.promote(s.get('/old') as ExtensionRow)
+    expect(placed).toEqual(row('/new', 'X', { storeId: 'abc', enabled: false }))
+    expect(s.all()).toEqual([placed])
+    expect(s.fromStore('abc')?.path).toBe('/new')
   })
 })
 

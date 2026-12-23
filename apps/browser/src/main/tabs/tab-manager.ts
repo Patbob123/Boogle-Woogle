@@ -128,6 +128,7 @@ export class TabManager {
       canGoBack: !!nav?.canGoBack(),
       canGoForward: !!nav?.canGoForward(),
       bookmarked: !!this.active && this.o.isBookmarked(this.active.displayUrl),
+      storeOffer: this.o.extensions?.storeOffer(this.active?.displayUrl ?? '') ?? null,
     }
   }
 
