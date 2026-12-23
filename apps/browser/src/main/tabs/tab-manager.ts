@@ -31,6 +31,8 @@ class Tab {
   audible = false
   pinned = false
   blocked = 0
+  /** What `blocked` was when the latest navigation started. */
+  blockedBefore = 0
   /** A restored tab's address, until the tab is first shown and actually loads it. */
   pending: string | null = null
   /** The address last asked for, which stands in until the first navigation commits. */
@@ -422,7 +424,9 @@ export class TabManager {
     wc.on('did-navigate', (_e, url, status) => {
       if (isLoadable(url) && status < 400) this.o.history?.add(url)
       tab.favicon = null
-      tab.blocked = 0
+      // Not simply 0: the new page's first requests may already have been counted.
+      tab.blocked -= tab.blockedBefore
+      tab.blockedBefore = 0
       this.o.blocker.pageStarted(wc)
       this.o.onTabReset(tab.id)
       this.applyRememberedZoom(tab)
@@ -447,6 +451,7 @@ export class TabManager {
       changed()
     })
     wc.on('did-start-navigation', (e) => {
+      if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = tab.blocked
       // Pages expect a white canvas; only the internal pages are tinted.
       if (e.isMainFrame && (isTabUrl(e.url) || isExtensionPage(e.url)) && !isNewTab(e.url))
         tab.view.setBackgroundColor('#ffffffff')

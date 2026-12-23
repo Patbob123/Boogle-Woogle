@@ -173,8 +173,10 @@ export class PageBlocker {
         if (d.resourceType === 'mainFrame') return callback({})
         const wc = d.webContents && !d.webContents.isDestroyed() ? d.webContents : null
         const initiator = originOf(d.initiatorOrigin ?? '')
-        // Workers have no page, so their own origin stands in for it.
-        const page = wc ? wc.getURL() : (initiator ?? '')
+        // A new page's first requests can come before its tab has the new address, so a top frame
+        // speaks for itself. Workers have no page, so their own origin stands in for it.
+        const topFrame = d.frame && !d.frame.parent
+        const page = wc && !(topFrame && initiator) ? wc.getURL() : (initiator ?? '')
         // Our own UI, internal pages and downloads of the lists are not a site's requests.
         if (!originOf(page) || !this.isOn(page)) return callback({})
         const v = this.lists.check(d.url, d.resourceType, initiator ?? page)
