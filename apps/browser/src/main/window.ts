@@ -89,6 +89,7 @@ export class BrowserWindowController {
       blocker: deps.blocker,
       extensions: deps.extensions,
       history: this.private ? null : deps.profile.history,
+      favicons: deps.profile.favicons,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
       bounds: () => {
@@ -126,6 +127,8 @@ export class BrowserWindowController {
       this.send(Channel.downloadsState, deps.downloads())
       void this.sendButtons()
       this.profileChanged()
+      // The first tab was opened before there was an address bar to put the cursor in.
+      if (!this.tabs.active?.displayUrl) this.runCommand({ type: 'focusOmnibox' })
     })
 
     const onWindowChange = () => {
@@ -256,6 +259,7 @@ export class BrowserWindowController {
         .map((b) => ({ id: b.id, title: b.title, folder: b.url === null })),
     }
     this.send(Channel.bookmarksState, bar)
+    this.sendLayout()
     this.tabs.layout()
     this.tabs.notify()
   }
@@ -348,6 +352,7 @@ export class BrowserWindowController {
       fullscreen: this.win.isFullScreen(),
       maximized: this.win.isMaximized(),
       private: this.private,
+      opacity: this.deps.profile.settings.get().windowOpacity,
     }
     this.send(Channel.layout, layout)
   }

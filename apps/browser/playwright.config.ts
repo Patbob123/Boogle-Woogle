@@ -6,4 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   workers: 3,
   reporter: 'list',
+  projects: [
+    { name: 'parallel', grepInvert: /@alone/ },
+    // Only one window on a desktop has the keyboard, so tests about focus can't share it.
+    { name: 'alone', grep: /@alone/, dependencies: ['parallel'] },
+  ],
 })

@@ -121,6 +121,96 @@ test('new tab page loads and downloads are saved and listed', async () => {
   }
 })
 
+/** Which view the keyboard goes to: the browser's own UI, or a page's address. */
+function keyboardIn(app: ElectronApplication): Promise<string> {
+  return app.evaluate(({ webContents }) => {
+    const url = webContents.getFocusedWebContents()?.getURL() ?? 'nothing'
+    return url.includes('renderer/index.html') ? 'chrome' : url
+  })
+}
+
+test('a new tab puts the cursor in the address bar, and opening a page moves it there @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>local</title>hello')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const address = ui.locator('.omnibox input')
+    await expect(address).toBeFocused()
+    await ui.getByLabel('New tab').click()
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await expect(ui.locator('.loading')).toHaveCount(0)
+    // Long enough for the page to take the cursor, if it were going to.
+    await ui.waitForTimeout(500)
+    await expect(address).toBeFocused()
+    expect(await keyboardIn(app)).toBe('chrome')
+
+    await address.fill(site)
+    await address.press('Enter')
+    await expect.poll(() => keyboardIn(app)).toBe(site)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('tabs show icons, also before a restored tab has loaded; holding reload offers a hard one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const caching: (string | undefined)[] = []
+  const server = createServer((req, res) => {
+    if (req.url === '/icon') {
+      // A header that keeps other sites, and so the chrome UI, from embedding it.
+      res.writeHead(200, { 'cross-origin-resource-policy': 'same-origin' })
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>')
+      return
+    }
+    caching.push(req.headers['cache-control'])
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>local</title><link rel="icon" href="/icon">hello')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  let app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await expect(ui.getByRole('tab').locator('svg').first()).toBeVisible()
+    await ui.locator('.omnibox input').fill(site)
+    await ui.locator('.omnibox input').press('Enter')
+    await expect(ui.getByRole('tab').locator('img')).toHaveAttribute('src', /^data:image\/svg/)
+
+    const before = caching.length
+    await expect(ui.getByLabel('Reload')).toBeVisible()
+    await ui.getByLabel('Reload').click({ delay: 700 })
+    await expect(ui.getByRole('menu')).toBeVisible()
+    expect(caching.length).toBe(before)
+    await ui.getByRole('menuitem', { name: 'Hard reload' }).click()
+    await expect(ui.getByRole('menu')).toHaveCount(0)
+    await expect.poll(() => caching.length).toBe(before + 1)
+    expect(caching.at(-1)).toBe('no-cache')
+
+    // Leave the site in a background tab, which a restart doesn't load.
+    await ui.getByLabel('New tab').click()
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await ui.waitForTimeout(600)
+    await app.close()
+    const loads = caching.length
+    app = await launch(home)
+    const again = await chromeUi(app)
+    await expect(again.locator('.tab.asleep img')).toHaveAttribute('src', /^data:image\/svg/)
+    expect(caching.length).toBe(loads)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 /** Playwright's own key events skip the main-process shortcut handler, so send them the way a real keyboard does. */
 async function shortcut(app: ElectronApplication, key: string, modifiers: string[]) {
   await app.evaluate(

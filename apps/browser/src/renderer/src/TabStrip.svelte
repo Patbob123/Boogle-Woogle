@@ -1,5 +1,7 @@
 <script lang="ts">
 import type { TabInfo } from '@boogle/protocol'
+import Icon from './Icon.svelte'
+import { duration, grow, shrink, slide } from './motion'
 import { ui } from './ui.svelte'
 
 let { tabs, activeId }: { tabs: TabInfo[]; activeId: number | null } = $props()
@@ -12,6 +14,33 @@ const pinned = $derived(tabs.filter((t) => t.pinned))
 const normal = $derived(tabs.filter((t) => !t.pinned))
 
 const act = window.boogle.tabAction
+
+// The tabs a window starts with are simply there; only later ones animate.
+let started = $state(false)
+$effect(() => {
+  if (tabs.length) started = true
+})
+
+// The highlight glides from the tab that was active to the one that is now.
+let strip = $state<HTMLElement>()
+let lastId: number | null = null
+let lastLeft = 0
+$effect(() => {
+  const id = activeId
+  const tab = strip?.querySelector<HTMLElement>('.active')
+  if (!tab || id === null) return
+  const left = tab.offsetLeft
+  if (lastId !== null && lastId !== id) {
+    tab
+      .querySelector('.pill')
+      ?.animate([{ transform: `translateX(${lastLeft - left}px)` }, { transform: 'none' }], {
+        duration: duration(180),
+        easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+      })
+  }
+  lastId = id
+  lastLeft = left
+})
 
 function onAuxClick(e: MouseEvent, t: TabInfo) {
   if (e.button === 1) {
@@ -41,16 +70,16 @@ function item(fn: () => void) {
 
 
 {#snippet face(t: TabInfo)}
-  {#if t.loading}
-    <span class="spinner"></span>
-  {:else if t.favicon}
-    <img src={t.favicon} alt="" width="14" height="14" draggable="false" />
-  {:else}
-    <span class="globe"></span>
-  {/if}
+  <span class="face" class:loading={t.loading}>
+    {#if t.favicon}
+      <img src={t.favicon} alt="" draggable="false" />
+    {:else if !t.loading}
+      <Icon name={/^https?:/.test(t.url) ? 'globe' : 'sun'} size={15} />
+    {/if}
+  </span>
 {/snippet}
 
-<div class="strip">
+<div class="strip" bind:this={strip}>
   {#each pinned as t (t.id)}
     <button
       class="tile"
@@ -65,6 +94,7 @@ function item(fn: () => void) {
       onauxclick={(e) => onAuxClick(e, t)}
       oncontextmenu={(e) => openMenu(e, t)}
     >
+      {#if t.id === activeId}<span class="pill"></span>{/if}
       {@render face(t)}
     </button>
   {/each}
@@ -78,6 +108,9 @@ function item(fn: () => void) {
       tabindex="-1"
       aria-selected={t.id === activeId}
       title={t.title || t.url}
+      in:grow={{ skip: !started }}
+      out:shrink
+      animate:slide
       draggable="true"
       ondragstart={() => (dragId = t.id)}
       ondragover={(e) => e.preventDefault()}
@@ -86,6 +119,7 @@ function item(fn: () => void) {
       onauxclick={(e) => onAuxClick(e, t)}
       oncontextmenu={(e) => openMenu(e, t)}
     >
+      {#if t.id === activeId}<span class="pill"></span>{/if}
       {@render face(t)}
       <span class="title">{t.title || (t.url ? t.url : 'New tab')}</span>
       {#if t.audible || t.muted}
@@ -101,10 +135,10 @@ function item(fn: () => void) {
         aria-label="Close tab"
         onmousedown={(e) => e.stopPropagation()}
         onclick={() => act({ type: 'close', id: t.id })}
-      >×</button>
+      ><Icon name="close" size={12} /></button>
     </div>
   {/each}
-  <button class="new" aria-label="New tab" onclick={() => act({ type: 'new' })}>+</button>
+  <button class="new" aria-label="New tab" onclick={() => act({ type: 'new' })}><Icon name="plus" /></button>
 </div>
 
 {#if menu}
@@ -141,6 +175,10 @@ function item(fn: () => void) {
     -webkit-app-region: no-drag;
     transition: background 0.1s, color 0.1s;
   }
+  .tab,
+  .tile {
+    position: relative;
+  }
   .tab {
     display: flex;
     align-items: center;
@@ -163,10 +201,21 @@ function item(fn: () => void) {
   }
   .tab.active,
   .tile.active {
-    background: var(--surface-hover);
+    background: none;
     color: var(--text);
   }
-  .asleep > :is(img, .globe, .title) {
+  .pill {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--surface-active);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  }
+  .tab > :not(.pill),
+  .tile > :not(.pill) {
+    position: relative;
+  }
+  .asleep > :is(.face, .title) {
     opacity: 0.55;
   }
   .gap {
@@ -180,25 +229,32 @@ function item(fn: () => void) {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .face {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+  }
   img {
-    flex: none;
-    border-radius: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    object-fit: contain;
+    transition: transform 0.15s;
   }
-  .globe,
-  .spinner {
-    flex: none;
-    width: 12px;
-    height: 12px;
+  /* While loading, a ring turns around the icon, or on its own until there is one. */
+  .loading img {
+    transform: scale(0.65);
     border-radius: 50%;
-    box-sizing: border-box;
   }
-  .globe {
-    border: 1.5px solid var(--text-muted);
-    opacity: 0.6;
-  }
-  .spinner {
-    border: 2px solid var(--border);
+  .loading::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border: 1.5px solid var(--border);
     border-top-color: var(--accent);
+    border-radius: 50%;
     animation: spin 0.7s linear infinite;
   }
   @keyframes spin {
@@ -221,7 +277,6 @@ function item(fn: () => void) {
   }
   .close {
     display: none;
-    font-size: 15px;
   }
   .tab:hover .close,
   .tab.active .close {

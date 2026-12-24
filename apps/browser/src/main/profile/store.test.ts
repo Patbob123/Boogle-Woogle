@@ -65,7 +65,12 @@ describe('settings', () => {
 
   it('only takes the sleep times on offer', () => {
     const save = (sleepAfter: string) =>
-      PageAction.safeParse({ action: 'settings.save', searchEngine: 'brave', sleepAfter })
+      PageAction.safeParse({
+        action: 'settings.save',
+        searchEngine: 'brave',
+        sleepAfter,
+        windowOpacity: '55',
+      })
     expect(save('30').data).toMatchObject({ sleepAfter: 30 })
     expect(save('0').data).toMatchObject({ sleepAfter: 0 })
     expect(save('7').success).toBe(false)

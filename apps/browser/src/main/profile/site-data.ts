@@ -35,7 +35,11 @@ export async function clearData(
   profile: Profile,
   a: Extract<PageAction, { action: 'data.clear' }>,
 ): Promise<void> {
-  if (a.history) profile.history.clearSince(a.range === 'all' ? 0 : Date.now() - RANGES[a.range])
+  if (a.history) {
+    const since = a.range === 'all' ? 0 : Date.now() - RANGES[a.range]
+    profile.history.clearSince(since)
+    profile.favicons.clearSince(since)
+  }
   if (a.permissions) profile.permissions.clear()
   if (a.cookies) {
     await ses.clearStorageData()

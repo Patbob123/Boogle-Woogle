@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { DownloadInfo } from '@boogle/protocol'
 import { formatBytes } from './format'
+import Icon from './Icon.svelte'
 import { ui } from './ui.svelte'
 
 let { list }: { list: DownloadInfo[] } = $props()
@@ -26,7 +27,7 @@ function status(d: DownloadInfo): string {
       e.stopPropagation()
       ui.popover = open ? null : 'downloads'
     }}
-  >⬇</button>
+  ><Icon name="download" /></button>
 {/if}
 
 {#if open}

@@ -7,6 +7,10 @@ export type SearchEngineId = z.infer<typeof SearchEngineId>
 export const SleepAfter = z.literal([0, 15, 30, 60, 180])
 export type SleepAfter = z.infer<typeof SleepAfter>
 
+/** How solid the window is, in percent; the rest is what lies behind it. */
+export const WindowOpacity = z.literal([100, 80, 55, 35])
+export type WindowOpacity = z.infer<typeof WindowOpacity>
+
 export const Settings = z.object({
   searchEngine: SearchEngineId.default('duckduckgo'),
   searchSuggestions: z.boolean().default(true),
@@ -14,6 +18,7 @@ export const Settings = z.object({
   showBookmarksBar: z.boolean().default(false),
   blockAds: z.boolean().default(true),
   sleepAfter: SleepAfter.default(60),
+  windowOpacity: WindowOpacity.default(55),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -43,6 +48,7 @@ export const PageAction = z.discriminatedUnion('action', [
     showBookmarksBar: checkbox,
     blockAds: checkbox,
     sleepAfter: z.coerce.number().pipe(SleepAfter),
+    windowOpacity: z.coerce.number().pipe(WindowOpacity),
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),

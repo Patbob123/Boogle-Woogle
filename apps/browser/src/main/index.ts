@@ -36,6 +36,7 @@ import { BlockStats } from './net/block-stats'
 import { attachPermissions, PermissionStore } from './net/permissions'
 import { openProfile, type Profile } from './profile'
 import { openDb } from './profile/db'
+import { FaviconStore } from './profile/favicons'
 import { type SavedWindow, SessionStore } from './profile/session'
 import { ZoomStore } from './tabs/zoom'
 import { NEWTAB_URL, resolveInput } from './url'
@@ -109,6 +110,7 @@ function openWindow(
       permissions: new PermissionStore(scratch),
       adblock: new AdblockStore(scratch),
       blocked: new BlockStats(scratch),
+      favicons: new FaviconStore(scratch),
     }
     windowBlocker = setUpSession(session.fromPartition(partition), windowProfile)
   }

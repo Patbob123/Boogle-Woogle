@@ -51,7 +51,7 @@ const STARS = [
 const SCENE = `<svg class="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 <defs>
 <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="var(--bg)"/><stop offset=".55" stop-color="var(--sky)"/><stop offset=".85" stop-color="var(--dusk)"/></linearGradient>
+<stop offset="0" stop-color="var(--bg)" stop-opacity="var(--clear)"/><stop offset=".55" stop-color="var(--sky)" stop-opacity="var(--clear)"/><stop offset=".85" stop-color="var(--dusk)"/></linearGradient>
 <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0" stop-color="var(--gold)"/><stop offset=".6" stop-color="var(--accent)"/></linearGradient>
 <radialGradient id="glow"><stop offset="0" stop-color="var(--accent)" stop-opacity=".38"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></radialGradient>
@@ -73,7 +73,7 @@ const STYLE = `
     --hill-1:#43205c;--hill-2:#301846;--hill-3:#1f1130;--hill-4:#150c21;
     --glass:rgba(18,12,28,.5);--glass-hover:rgba(18,12,28,.75);--border:rgba(255,255,255,.12)}
   html,body{height:100%;margin:0}
-  body{display:grid;grid-template-rows:1fr auto;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
+  body{display:grid;grid-template-rows:1fr auto;color:var(--text);font:15px system-ui,sans-serif}
   .scene{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
   main{align-self:center;justify-self:center;width:min(560px,86vw);padding:24px 0;text-align:center}
   #time{font-size:clamp(56px,13vh,104px);font-weight:300;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
@@ -97,6 +97,8 @@ export function newTabHtml(
   engine: SearchEngineId,
   top: HistoryRow[],
   blocked: BlockCounts,
+  /** How solid the window is, in percent. The sky lets the same amount through. */
+  opacity: number,
   now = new Date(),
 ): string {
   const e = SEARCH_ENGINES[engine]
@@ -109,10 +111,10 @@ export function newTabHtml(
   const stat = (label: string, n: number) =>
     `<div><dt>${label}</dt><dd>${n.toLocaleString('en')}</dd></div>`
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>New tab</title><style>${STYLE}</style></head>
+<html lang="en"><head><meta charset="utf-8"><title>New tab</title><style>${STYLE}:root{--clear:${opacity === 100 ? 1 : (opacity / 200).toFixed(2)};background:rgb(24 15 38/${opacity}%)}</style></head>
 <body>${SCENE}<main><div id="time">${esc(time(now))}</div><div id="date">${esc(date(now))}</div>
 <form action="${esc(e.action)}" method="get">
-<input name="${esc(e.param)}" placeholder="Search the web" autocomplete="off" autofocus></form>
+<input name="${esc(e.param)}" placeholder="Search the web" autocomplete="off"></form>
 <nav>${tiles}</nav></main>
 <dl aria-label="Ads and trackers blocked">${stat('Blocked today', blocked.today)}${stat('Past 7 days', blocked.week)}${stat('Ads and trackers blocked', blocked.total)}</dl>
 <script>${CLOCK}</script></body></html>`

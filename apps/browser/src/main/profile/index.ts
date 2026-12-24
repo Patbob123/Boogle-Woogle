@@ -5,6 +5,7 @@ import { PermissionStore } from '../net/permissions'
 import { ZoomStore } from '../tabs/zoom'
 import { BookmarkStore } from './bookmarks'
 import { type Db, openDb } from './db'
+import { FaviconStore } from './favicons'
 import { HistoryStore } from './history'
 import { SettingsStore } from './settings'
 
@@ -12,6 +13,7 @@ import { SettingsStore } from './settings'
 export interface Profile {
   db: Db
   history: HistoryStore
+  favicons: FaviconStore
   bookmarks: BookmarkStore
   settings: SettingsStore
   zoom: ZoomStore
@@ -26,6 +28,7 @@ export function openProfile(dir: string, onChange: () => void): Profile {
   return {
     db,
     history: new HistoryStore(db),
+    favicons: new FaviconStore(db),
     bookmarks: new BookmarkStore(db, onChange),
     settings: new SettingsStore(db, onChange),
     permissions: new PermissionStore(db),

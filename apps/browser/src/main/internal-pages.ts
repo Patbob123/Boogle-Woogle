@@ -68,6 +68,7 @@ async function run(
     }
     case 'history.delete':
       profile.history.delete(a.url)
+      profile.favicons.forget(a.url)
       break
     case 'site.remove':
       await removeSite(data, a.domain)
@@ -127,9 +128,12 @@ export function handleInternalScheme(
     }
     switch (url.host) {
       case 'newtab': {
-        const engine = profile.settings.get().searchEngine
+        const { searchEngine: engine, windowOpacity } = profile.settings.get()
         const top = ses === data ? profile.history.frequent() : []
-        return page(newTabHtml(engine, top, profile.blocked.counts()), newTabCsp(engine))
+        return page(
+          newTabHtml(engine, top, profile.blocked.counts(), windowOpacity),
+          newTabCsp(engine),
+        )
       }
       case 'history': {
         const q = url.searchParams.get('q') ?? ''

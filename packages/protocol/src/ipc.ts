@@ -45,6 +45,8 @@ export const WindowLayout = z.object({
   fullscreen: z.boolean(),
   maximized: z.boolean(),
   private: z.boolean(),
+  /** How solid the window is, in percent. */
+  opacity: z.number(),
 })
 export type WindowLayout = z.infer<typeof WindowLayout>
 

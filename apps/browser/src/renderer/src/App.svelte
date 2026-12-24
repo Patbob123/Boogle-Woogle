@@ -4,13 +4,15 @@ import type {
   DownloadInfo,
   ExtensionButton,
   HistoryEntry,
+  NavAction,
   PermissionPrompt,
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
 import Downloads from './Downloads.svelte'
-import { PERMISSION_LABELS } from './display'
+import { PERMISSION_LABELS, tintPath } from './display'
 import FindBar from './FindBar.svelte'
+import Icon from './Icon.svelte'
 import Omnibox from './Omnibox.svelte'
 import SiteInfo from './SiteInfo.svelte'
 import TabStrip from './TabStrip.svelte'
@@ -25,7 +27,12 @@ let tabsState = $state<TabsState>({
   storeOffer: null,
 })
 let bar = $state<BookmarksBar>({ visible: false, items: [] })
-let layout = $state<WindowLayout>({ fullscreen: false, maximized: false, private: false })
+let layout = $state<WindowLayout>({
+  fullscreen: false,
+  maximized: false,
+  private: false,
+  opacity: 100,
+})
 let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
 let buttons = $state<ExtensionButton[]>([])
@@ -60,6 +67,13 @@ $effect(() => {
   }
 })
 
+// Where the page card starts: the same rows as in main's layout.ts.
+let width = $state(0)
+let height = $state(0)
+const cardTop = $derived(76 + (bar.visible ? 30 : 0) + (prompt ? 38 : 0))
+// A new tab page brings its own tint, but until it has loaded the card would be a hole.
+const blank = $derived(!active || (active.url === '' && active.loading))
+
 const nav = window.boogle.navAction
 
 function clickExtension(e: MouseEvent, id: string, button: 'main' | 'menu') {
@@ -79,20 +93,26 @@ async function showHistory(dir: 'back' | 'forward') {
   hist = { dir, entries }
   ui.popover = 'history'
 }
-function pressStart(dir: 'back' | 'forward') {
+function pressStart(e: PointerEvent, held: () => void) {
   longPressed = false
+  clearTimeout(pressTimer)
+  if (e.button !== 0) return
   pressTimer = setTimeout(() => {
     longPressed = true
-    void showHistory(dir)
+    held()
   }, 450)
 }
 function pressEnd() {
   clearTimeout(pressTimer)
 }
-function step(dir: 'back' | 'forward') {
-  // The click that ends a long-press must not also navigate.
-  if (longPressed) longPressed = false
-  else nav(dir)
+function press(e: MouseEvent, action: NavAction) {
+  // The click that ends a long-press must neither navigate nor close what the press opened.
+  if (longPressed) e.stopPropagation()
+  else nav(action)
+  longPressed = false
+}
+function showReload() {
+  ui.popover = 'reload'
 }
 
 // Tell main whether a popover is open so it can raise this UI above the page.
@@ -107,9 +127,10 @@ $effect(() => {
 })
 </script>
 
-<svelte:window onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null}>
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} style:--opacity="{layout.opacity}%">
+  <div class="tint" style:clip-path={blank ? 'none' : tintPath(width, height, cardTop)}></div>
   <header class="top">
     <div class="controls">
       <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
@@ -123,20 +144,27 @@ $effect(() => {
       <button
         aria-label="Back"
         disabled={!tabsState.canGoBack}
-        onpointerdown={() => pressStart('back')}
+        onpointerdown={(e) => pressStart(e, () => void showHistory('back'))}
         onpointerup={pressEnd}
         onpointerleave={pressEnd}
         oncontextmenu={(e) => (e.preventDefault(), void showHistory('back'))}
-        onclick={() => step('back')}>‹</button>
+        onclick={(e) => press(e, 'back')}><Icon name="back" /></button>
       <button
         aria-label="Forward"
         disabled={!tabsState.canGoForward}
-        onpointerdown={() => pressStart('forward')}
+        onpointerdown={(e) => pressStart(e, () => void showHistory('forward'))}
         onpointerup={pressEnd}
         onpointerleave={pressEnd}
         oncontextmenu={(e) => (e.preventDefault(), void showHistory('forward'))}
-        onclick={() => step('forward')}>›</button>
-      <button aria-label={active?.loading ? 'Stop' : 'Reload'} onclick={() => nav(active?.loading ? 'stop' : 'reload')}>{active?.loading ? '✕' : '⟳'}</button>
+        onclick={(e) => press(e, 'forward')}><Icon name="forward" /></button>
+      <button
+        aria-label={active?.loading ? 'Stop' : 'Reload'}
+        title={active?.loading ? 'Stop' : 'Reload (hold for more)'}
+        onpointerdown={(e) => pressStart(e, showReload)}
+        onpointerup={pressEnd}
+        onpointerleave={pressEnd}
+        oncontextmenu={(e) => (e.preventDefault(), showReload())}
+        onclick={(e) => press(e, active?.loading ? 'stop' : 'reload')}><Icon name={active?.loading ? 'close' : 'reload'} /></button>
     </div>
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
     <div class="right">
@@ -146,7 +174,7 @@ $effect(() => {
           class="menu-btn star"
           class:on={tabsState.bookmarked}
           aria-label={tabsState.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-          onclick={() => window.boogle.toggleBookmark()}>{tabsState.bookmarked ? '★' : '☆'}</button>
+          onclick={() => window.boogle.toggleBookmark()}><Icon name="star" filled={tabsState.bookmarked} /></button>
       {/if}
       <FindBar activeId={tabsState.activeId} />
       {#if active && active.zoom !== 100}
@@ -171,7 +199,7 @@ $effect(() => {
         </button>
       {/each}
       <Downloads list={downloads} />
-      <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}>≡</button>
+      <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
     </div>
   </div>
   {#if bar.visible}
@@ -193,6 +221,12 @@ $effect(() => {
     </div>
   {/if}
   <SiteInfo blocked={active?.blocked ?? 0} />
+  {#if ui.popover === 'reload'}
+    <div class="hist reload" role="menu">
+      <button role="menuitem" onclick={() => nav('reload')}>Reload <kbd>Ctrl+R</kbd></button>
+      <button role="menuitem" title="Fetch everything again instead of using saved copies" onclick={() => nav('hardReload')}>Hard reload <kbd>Ctrl+Shift+R</kbd></button>
+    </div>
+  {/if}
   {#if ui.popover === 'history' && hist}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="hist" onclick={(e) => e.stopPropagation()}>
@@ -212,10 +246,21 @@ $effect(() => {
   .frame {
     position: fixed;
     inset: 0;
-    background: var(--tint);
     border-radius: 14px;
     border: 1px solid var(--border);
     box-sizing: border-box;
+    overflow: hidden;
+  }
+  .tint {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--tint-base) var(--opacity), transparent),
+      color-mix(in srgb, color-mix(in srgb, var(--tint-base) 80%, var(--accent)) var(--opacity), transparent)
+    );
   }
   .frame.fullscreen {
     display: none;
@@ -365,7 +410,7 @@ $effect(() => {
     background: var(--surface-hover);
   }
   .frame.private {
-    --tint: var(--tint-private);
+    --tint-base: var(--tint-private);
     border-color: var(--border-private);
   }
   .badge {
@@ -450,6 +495,26 @@ $effect(() => {
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .reload {
+    left: 60px;
+    width: 220px;
+  }
+  .reload button {
+    display: flex;
+    justify-content: space-between;
+  }
+  kbd {
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+  }
+  .hist {
+    transform-origin: top left;
+    animation: pop 0.12s ease-out;
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: translateY(-4px) scale(0.97); }
   }
   .hist button:hover {
     background: var(--surface-hover);

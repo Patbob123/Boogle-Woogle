@@ -18,6 +18,7 @@ import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-pa
 import type { ExtensionHost } from '../extensions/host'
 import type { Bounds } from '../layout'
 import type { PageBlocker } from '../net/adblock'
+import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
 import { isExtensionPage, isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
@@ -26,7 +27,9 @@ import { shortcutFor } from './shortcuts'
 import { hasUnsavedInput, maySleep } from './sleep'
 import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
 
-const BLANK_BG = '#120c1c'
+/** New tab pages let the window show through; everything else gets the white canvas pages expect. */
+const CLEAR = '#00000000'
+const CANVAS = '#ffffffff'
 const MAX_CLOSED = 20
 const MAX_HISTORY = 15
 const COUNT_DELAY = 250
@@ -72,9 +75,11 @@ class Tab {
         sandbox: true,
         nodeIntegration: false,
         partition: this.partition,
+        // A page that loads must not take the cursor out of the address bar.
+        focusOnNavigation: false,
       },
     })
-    view.setBackgroundColor(BLANK_BG)
+    view.setBackgroundColor(CLEAR)
     return view
   }
 
@@ -140,6 +145,7 @@ export interface TabManagerOptions {
   zoom: ZoomStore
   /** Where visits are recorded; null to record nothing. */
   history: HistoryStore | null
+  favicons: FaviconStore
   searchUrl: (query: string) => string
   isBookmarked: (url: string) => boolean
   blocker: PageBlocker
@@ -235,6 +241,7 @@ export class TabManager {
       tab.pending = s.url
       tab.title = s.title
       tab.pinned = s.pinned
+      tab.favicon = this.o.favicons.get(s.url)
       this.tabs.push(tab)
     }
     const active = this.tabs[saved.active] ?? this.tabs[0]
@@ -405,6 +412,7 @@ export class TabManager {
     const tab = this.active
     if (!tab || !isTabUrl(url)) return
     void tab.wc.loadURL(url)
+    if (!isNewTab(url)) tab.wc.focus()
   }
 
   nav(action: NavAction, homeUrl: string): void {
@@ -510,6 +518,21 @@ export class TabManager {
     tab.view.setBorderRadius(radius)
   }
 
+  /** Use the first of the page's icons that works. */
+  private async loadIcon(tab: Tab, urls: string[]): Promise<void> {
+    const wc = tab.wc
+    const page = wc.getURL()
+    for (const url of urls) {
+      const icon = await fetchIcon(url, (u, init) => wc.session.fetch(u, init))
+      if (wc.isDestroyed() || tab.wc !== wc || wc.getURL() !== page) return
+      if (!icon) continue
+      this.o.favicons.set(page, icon)
+      tab.favicon = icon
+      this.notify()
+      return
+    }
+  }
+
   private wire(tab: Tab): void {
     const wc = tab.wc
     this.o.extensions?.addTab(wc, this.o.win)
@@ -525,7 +548,9 @@ export class TabManager {
       tab.waking = false
       tab.capturing = false
       tab.playing = false
-      tab.favicon = null
+      // The site's icon from last time, until the page says what it is now.
+      tab.favicon = this.o.favicons.get(url)
+      tab.view.setBackgroundColor(isNewTab(url) ? CLEAR : CANVAS)
       // Not simply 0: the new page's first requests may already have been counted.
       tab.blocked -= tab.blockedBefore
       tab.blockedBefore = 0
@@ -545,8 +570,7 @@ export class TabManager {
       changed()
     })
     wc.on('page-favicon-updated', (_e, favicons) => {
-      tab.favicon = favicons.find((f) => /^https?:|^data:image\//.test(f)) ?? null
-      changed()
+      void this.loadIcon(tab, favicons)
     })
     wc.on('audio-state-changed', (e) => {
       tab.audible = e.audible
@@ -560,9 +584,6 @@ export class TabManager {
     })
     wc.on('did-start-navigation', (e) => {
       if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = tab.blocked
-      // Pages expect a white canvas; only the internal pages are tinted.
-      if (e.isMainFrame && (isTabUrl(e.url) || isExtensionPage(e.url)) && !isNewTab(e.url))
-        tab.view.setBackgroundColor('#ffffffff')
     })
     wc.on('will-navigate', (e, url) => {
       if (isLoadable(url)) return

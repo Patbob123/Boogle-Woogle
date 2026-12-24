@@ -215,6 +215,17 @@ export function settingsHtml(token: string, s: Settings): string {
         `<option value="${n}"${Number(n) === s.sleepAfter ? ' selected' : ''}>${label}</option>`,
     )
     .join('')
+  const opacity = [
+    [100, 'Off'],
+    [80, 'A little'],
+    [55, 'Translucent'],
+    [35, 'Very translucent'],
+  ]
+    .map(
+      ([n, label]) =>
+        `<option value="${n}"${n === s.windowOpacity ? ' selected' : ''}>${label}</option>`,
+    )
+    .join('')
   const check = (name: keyof Settings, label: string) =>
     `<label class="field"><span>${label}</span><input type="checkbox" name="${name}"${s[name] ? ' checked' : ''}></label>`
   return layout(
@@ -228,6 +239,7 @@ export function settingsHtml(token: string, s: Settings): string {
       ${check('restoreSession', 'Reopen your windows and tabs on startup')}
       ${check('showBookmarksBar', 'Show the bookmarks bar')}
       <label class="field"><span>Put background tabs to sleep to save memory</span><select name="sleepAfter">${sleep}</select></label>
+      <label class="field"><span>See-through window</span><select name="windowOpacity">${opacity}</select></label>
       <p><button>Save</button></p>`,
     )}`,
   )
