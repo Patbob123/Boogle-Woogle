@@ -7,6 +7,8 @@ import {
   type WebContents,
 } from 'electron'
 import { buildMenuModel, type MenuEntry } from './context-menu-model'
+import { togglePip } from './pip'
+import { print, savePdf } from './print'
 import { isLoadable } from './url'
 
 export interface MenuDeps {
@@ -71,6 +73,15 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
         break
       case 'reload':
         wc.reload()
+        break
+      case 'pip':
+        if (p.frame) void togglePip(p.frame, p)
+        break
+      case 'print':
+        void print(wc, deps.win)
+        break
+      case 'savePdf':
+        void savePdf(wc, deps.win)
         break
       case 'inspect':
         wc.inspectElement(p.x, p.y)

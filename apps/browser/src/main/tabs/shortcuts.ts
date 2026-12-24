@@ -17,6 +17,10 @@ export type Command =
   | { type: 'openPage'; url: string }
   | { type: 'bookmark' }
   | { type: 'bookmarksBar' }
+  | { type: 'reader' }
+  | { type: 'pip' }
+  | { type: 'print' }
+  | { type: 'savePdf' }
 
 export interface KeyInput {
   type: string
@@ -30,7 +34,9 @@ export interface KeyInput {
 export function shortcutFor(i: KeyInput): Command | null {
   if (i.type !== 'keyDown' || i.meta) return null
   const key = i.key.length === 1 ? i.key.toLowerCase() : i.key
+  if (i.control && i.alt && !i.shift && key === 'r') return { type: 'reader' }
   if (i.control && !i.alt) {
+    if (key === 'p') return { type: i.shift ? 'pip' : 'print' }
     if (key === 't') return i.shift ? { type: 'reopenTab' } : { type: 'newTab' }
     if (key === 'w' || key === 'F4') return i.shift ? null : { type: 'closeTab' }
     if (key === 'Tab') return { type: i.shift ? 'prevTab' : 'nextTab' }

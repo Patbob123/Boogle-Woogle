@@ -28,6 +28,9 @@ describe('shortcutFor', () => {
       action: 'hardReload',
     })
     expect(shortcutFor(k('l', { control: true }))).toEqual({ type: 'focusOmnibox' })
+    expect(shortcutFor(k('p', { control: true }))).toEqual({ type: 'print' })
+    expect(shortcutFor(k('P', { control: true, shift: true }))).toEqual({ type: 'pip' })
+    expect(shortcutFor(k('r', { control: true, alt: true }))).toEqual({ type: 'reader' })
   })
   it('maps find, zoom and new window', () => {
     expect(shortcutFor(k('f', { control: true }))).toEqual({ type: 'find' })

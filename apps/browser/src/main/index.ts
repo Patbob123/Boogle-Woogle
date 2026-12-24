@@ -38,6 +38,7 @@ import { openProfile, type Profile } from './profile'
 import { openDb } from './profile/db'
 import { FaviconStore } from './profile/favicons'
 import { type SavedWindow, SessionStore } from './profile/session'
+import { ArticleStore } from './reader/reader'
 import { ZoomStore } from './tabs/zoom'
 import { NEWTAB_URL, resolveInput } from './url'
 import { BrowserWindowController } from './window'
@@ -53,6 +54,7 @@ let saved: SessionStore
 let lists: Adblock
 let blocker: PageBlocker
 let extensions: ExtensionHost
+const articles = new ArticleStore()
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
 function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController | undefined {
@@ -79,7 +81,7 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
       for (const w of windows) w.tabs.capturing(wc)
     },
   )
-  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions)
+  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions, articles)
   const pageBlocker = new PageBlocker(
     lists,
     sessionProfile.adblock,
@@ -119,6 +121,7 @@ function openWindow(
       profile: windowProfile,
       blocker: windowBlocker,
       extensions: opts.private ? null : extensions,
+      articles,
       partition,
       downloads: () => downloads.list(),
       newWindow: (o) => openWindow({ private: o?.private }),

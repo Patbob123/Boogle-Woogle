@@ -211,6 +211,95 @@ test('tabs show icons, also before a restored tab has loaded; holding reload off
   }
 })
 
+test('reader mode, saving a page as PDF, and viewing one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const text =
+    'This sentence is part of a long enough article, with commas, and with words. '.repeat(8)
+  let pdf = Buffer.alloc(0)
+  const server = createServer((req, res) => {
+    if (req.url === '/doc.pdf') {
+      res.writeHead(200, { 'content-type': 'application/pdf' })
+      res.end(pdf)
+    } else if (req.url === '/article') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end(`<title>A story</title><nav>Menu</nav><article><h1>A story</h1><p>${text}</p>
+        <p onclick="document.title='hacked'">${text}<a href="javascript:alert(1)">bad link</a> <a href="/next">good link</a></p>
+        <p>${text}<img src="/ads.js" onerror="document.title='hacked'"></p><script>1</script><p>${text}</p></article>`)
+    } else {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<title>Short</title>Not an article')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const open = async (path: string) => {
+      if (await ui.locator('.display').count()) await ui.locator('.display').click()
+      await ui.locator('.omnibox input').fill(site + path)
+      await ui.locator('.omnibox input').press('Enter')
+    }
+    await open('/short')
+    await expect(ui.getByRole('tab', { name: 'Short' })).toBeVisible()
+    await expect(ui.getByLabel('Reader mode')).toHaveCount(0)
+
+    await open('/article')
+    await ui.getByLabel('Reader mode').click()
+    await expect(ui.getByLabel('Leave reader mode')).toBeVisible()
+    await expect(ui.locator('.display')).toContainText('/article')
+    const reader = app.windows().find((w) => w.url().startsWith('boogle://reader/')) as Page
+    await expect(reader.getByRole('heading', { name: 'A story' })).toBeVisible()
+    await expect(reader.getByText('Menu')).toHaveCount(0)
+    await expect(reader.getByText('good link')).toHaveAttribute('href', `${site}/next`)
+    await expect(reader.getByText('bad link')).not.toHaveAttribute('href', /./)
+    expect(await reader.locator('[onclick], [onerror], script').count()).toBe(0)
+    expect(await reader.locator('main').evaluate((e) => getComputedStyle(e).fontSize)).toBe('19px')
+
+    const file = join(home, 'story.pdf')
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, file)
+    await app.evaluate(({ Menu }) => {
+      const build = Menu.buildFromTemplate
+      Menu.buildFromTemplate = (template) => {
+        const menu = build(template)
+        menu.popup = () => menu.items.find((i) => i.label.startsWith('Save page as PDF'))?.click()
+        return menu
+      }
+    })
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await expect
+      .poll(() => existsSync(file) && readFileSync(file).toString('latin1', 0, 5))
+      .toBe('%PDF-')
+
+    await ui.getByLabel('Leave reader mode').click()
+    await expect(ui.getByLabel('Reader mode', { exact: true })).toBeVisible()
+
+    // PDFs open in the tab instead of being downloaded.
+    pdf = readFileSync(file)
+    await open('/doc.pdf')
+    await expect
+      .poll(() =>
+        app.evaluate(({ webContents }) =>
+          webContents
+            .getAllWebContents()
+            .some((w) =>
+              w.mainFrame.framesInSubtree.some((f) =>
+                f.url.includes('mhjfbmdgcfjbbpaeojofohoefgiehjai'),
+              ),
+            ),
+        ),
+      )
+      .toBe(true)
+    await expect(ui.getByLabel('Downloads')).toHaveCount(0)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 /** Playwright's own key events skip the main-process shortcut handler, so send them the way a real keyboard does. */
 async function shortcut(app: ElectronApplication, key: string, modifiers: string[]) {
   await app.evaluate(
@@ -233,6 +322,39 @@ async function go(ui: Page, url: string) {
   await ui.locator('input').fill(url)
   await ui.locator('input').press('Enter')
 }
+
+test('a shortcut moves the playing video into its own window and back', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>Video</title><canvas></canvas><video muted></video><script>
+      const canvas = document.querySelector('canvas'), video = document.querySelector('video')
+      const draw = canvas.getContext('2d')
+      setInterval(() => { draw.fillStyle = 'hsl(' + Date.now() % 360 + ' 90% 50%)'; draw.fillRect(0, 0, 300, 150) }, 30)
+      video.srcObject = canvas.captureStream()
+      video.play()</script>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await ui.locator('.omnibox input').fill(site)
+    await ui.locator('.omnibox input').press('Enter')
+    await expect(ui.getByRole('tab', { name: 'Video' })).toBeVisible()
+    const page = app.windows().find((w) => w.url() === site) as Page
+    await page.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) > 2)
+    const floating = () => page.evaluate(() => document.pictureInPictureElement !== null)
+    await shortcut(app, 'P', ['control', 'shift'])
+    await expect.poll(floating).toBe(true)
+    await shortcut(app, 'P', ['control', 'shift'])
+    await expect.poll(floating).toBe(false)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
 
 test('find in page, zoom, error page and a second window', async () => {
   const server = createServer((_req, res) => {

@@ -49,6 +49,10 @@ export function buildMenuModel(p: MenuParams, nav: MenuNav): MenuEntry[] {
     ])
   }
 
+  if (p.mediaType === 'video') {
+    groups.push([{ id: 'pip', label: 'Picture in picture' }])
+  }
+
   if (p.isEditable) {
     groups.push([
       { id: 'cut', label: 'Cut', enabled: p.editFlags.canCut },
@@ -68,6 +72,10 @@ export function buildMenuModel(p: MenuParams, nav: MenuNav): MenuEntry[] {
       { id: 'back', label: 'Back', enabled: nav.canGoBack },
       { id: 'forward', label: 'Forward', enabled: nav.canGoForward },
       { id: 'reload', label: 'Reload' },
+    ])
+    groups.push([
+      { id: 'print', label: 'Print…' },
+      { id: 'savePdf', label: 'Save page as PDF…' },
     ])
   }
 

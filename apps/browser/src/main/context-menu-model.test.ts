@@ -17,7 +17,7 @@ const ids = (p: Partial<MenuParams>) =>
 
 describe('buildMenuModel', () => {
   it('shows page items on empty space', () => {
-    expect(ids({})).toEqual(['back', 'forward', 'reload', '-', 'inspect'])
+    expect(ids({})).toEqual(['back', 'forward', 'reload', '-', 'print', 'savePdf', '-', 'inspect'])
   })
   it('reflects history state', () => {
     const m = buildMenuModel(base, nav)

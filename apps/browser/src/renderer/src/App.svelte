@@ -169,6 +169,14 @@ $effect(() => {
     <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
     <div class="right">
       {#if layout.private}<span class="badge">Private</span>{/if}
+      {#if active && active.reader !== 'no'}
+        <button
+          class="menu-btn star"
+          class:on={active.reader === 'on'}
+          aria-label={active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'}
+          title="{active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'} (Ctrl+Alt+R)"
+          onclick={() => nav('reader')}><Icon name="reader" /></button>
+      {/if}
       {#if /^https?:/.test(active?.url ?? '')}
         <button
           class="menu-btn star"

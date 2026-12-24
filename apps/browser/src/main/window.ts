@@ -18,8 +18,10 @@ import { ExtensionPopup } from './extensions/popup'
 import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
 import type { PageBlocker } from './net/adblock'
 import { originOf, PromptQueue } from './net/permissions'
+import { print, savePdf } from './print'
 import type { Profile } from './profile'
 import type { SavedWindow } from './profile/session'
+import type { ArticleStore } from './reader/reader'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
@@ -30,6 +32,7 @@ export interface WindowDeps {
   blocker: PageBlocker
   /** null in private windows. */
   extensions: ExtensionHost | null
+  articles: ArticleStore
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
   downloads: () => DownloadInfo[]
@@ -88,6 +91,7 @@ export class BrowserWindowController {
       zoom: deps.profile.zoom,
       blocker: deps.blocker,
       extensions: deps.extensions,
+      articles: deps.articles,
       history: this.private ? null : deps.profile.history,
       favicons: deps.profile.favicons,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
@@ -320,6 +324,12 @@ export class BrowserWindowController {
       item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
       item('Bookmarks', 'Ctrl+Shift+O', { type: 'openPage', url: 'boogle://bookmarks' }),
       item('Show or hide bookmarks bar', 'Ctrl+Shift+B', { type: 'bookmarksBar' }),
+      { type: 'separator' },
+      item('Reader mode', 'Ctrl+Alt+R', { type: 'reader' }),
+      item('Picture in picture', 'Ctrl+Shift+P', { type: 'pip' }),
+      item('Print…', 'Ctrl+P', { type: 'print' }),
+      { label: 'Save page as PDF…', click: () => this.runCommand({ type: 'savePdf' }) },
+      { type: 'separator' },
       item('Cookies and browsing data', 'Ctrl+Shift+Delete', {
         type: 'openPage',
         url: 'boogle://privacy',
@@ -406,6 +416,18 @@ export class BrowserWindowController {
         break
       case 'newPrivateWindow':
         this.deps.newWindow({ private: true })
+        break
+      case 'reader':
+        void tabs.toggleReader()
+        break
+      case 'pip':
+        void tabs.pip()
+        break
+      case 'print':
+        if (tabs.active) void print(tabs.active.wc, this.win)
+        break
+      case 'savePdf':
+        if (tabs.active) void savePdf(tabs.active.wc, this.win)
         break
       case 'openPage':
         tabs.create(c.url)

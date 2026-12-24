@@ -18,10 +18,20 @@ import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-pa
 import type { ExtensionHost } from '../extensions/host'
 import type { Bounds } from '../layout'
 import type { PageBlocker } from '../net/adblock'
+import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
-import { isExtensionPage, isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
+import { type ArticleStore, looksReadable, readArticle } from '../reader/reader'
+import {
+  isExtensionPage,
+  isInternalPage,
+  isLoadable,
+  isNewTab,
+  isTabUrl,
+  NEWTAB_URL,
+  readerSource,
+} from '../url'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
 import { hasUnsavedInput, maySleep } from './sleep'
@@ -53,6 +63,8 @@ class Tab {
   playing = false
   /** Allowed to use the camera or microphone. */
   capturing = false
+  /** The page looks like an article, so reader mode is on offer. */
+  readable = false
   /** When it was last on screen. */
   shownAt = Date.now()
   /** Being asked whether it may sleep. */
@@ -77,6 +89,8 @@ class Tab {
         partition: this.partition,
         // A page that loads must not take the cursor out of the address bar.
         focusOnNavigation: false,
+        // Chromium's PDF viewer counts as one. There are no others any more.
+        plugins: true,
       },
     })
     view.setBackgroundColor(CLEAR)
@@ -116,7 +130,7 @@ class Tab {
   get displayUrl(): string {
     const url = this.pending ?? (this.wc.getURL() || this.requested)
     if (isErrorPage(url)) return failedUrlOf(url) ?? ''
-    return isNewTab(url) ? '' : url
+    return isNewTab(url) ? '' : (readerSource(url) ?? url)
   }
 
   info(): TabInfo {
@@ -132,6 +146,7 @@ class Tab {
       zoom: levelToPercent(this.wc.getZoomLevel()),
       blocked: this.blocked,
       asleep: this.pending !== null,
+      reader: readerSource(this.wc.getURL()) ? 'on' : this.readable ? 'offer' : 'no',
     }
   }
 }
@@ -151,6 +166,7 @@ export interface TabManagerOptions {
   blocker: PageBlocker
   /** null in private windows. */
   extensions: ExtensionHost | null
+  articles: ArticleStore
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -441,10 +457,48 @@ export class TabManager {
       case 'home':
         this.navigate(homeUrl)
         break
+      case 'reader':
+        void this.toggleReader()
+        break
       case 'zoomReset':
         this.setZoom(tab, 0)
         break
     }
+  }
+
+  /** Show the page's article on its own, or go back to the page. */
+  async toggleReader(): Promise<void> {
+    const wc = this.active?.wc
+    if (!wc) return
+    const url = wc.getURL()
+    const source = readerSource(url)
+    if (source) {
+      const nav = wc.navigationHistory
+      // Going back finds the page as it was, where it was scrolled to.
+      if (nav.getEntryAtIndex(nav.getActiveIndex() - 1)?.url === source) nav.goBack()
+      else void wc.loadURL(source)
+      return
+    }
+    if (!isLoadable(url)) return
+    const article = await readArticle(wc).catch(() => null)
+    if (article && !wc.isDestroyed() && wc.getURL() === url)
+      void wc.loadURL(this.o.articles.add(article, url))
+  }
+
+  /** The first frame with a video gets it: players are often embedded. */
+  async pip(): Promise<void> {
+    for (const frame of this.active?.wc.mainFrame.framesInSubtree ?? [])
+      if (await togglePip(frame)) return
+  }
+
+  private async checkReadable(tab: Tab): Promise<void> {
+    const wc = tab.wc
+    const url = wc.getURL()
+    const readable = await looksReadable(wc).catch(() => false)
+    if (wc.isDestroyed() || tab.wc !== wc || wc.getURL() !== url || tab.readable === readable)
+      return
+    tab.readable = readable
+    this.notify()
   }
 
   // --- history menu (long-press back/forward) ---
@@ -538,7 +592,10 @@ export class TabManager {
     this.o.extensions?.addTab(wc, this.o.win)
     const changed = () => this.notify()
     wc.on('did-start-loading', changed)
-    wc.on('did-stop-loading', changed)
+    wc.on('did-stop-loading', () => {
+      changed()
+      void this.checkReadable(tab)
+    })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (isMainFrame && isLoadable(url)) this.o.history?.add(url, wc.getTitle())
       changed()
@@ -549,7 +606,8 @@ export class TabManager {
       tab.capturing = false
       tab.playing = false
       // The site's icon from last time, until the page says what it is now.
-      tab.favicon = this.o.favicons.get(url)
+      tab.favicon = this.o.favicons.get(tab.displayUrl)
+      tab.readable = false
       tab.view.setBackgroundColor(isNewTab(url) ? CLEAR : CANVAS)
       // Not simply 0: the new page's first requests may already have been counted.
       tab.blocked -= tab.blockedBefore
@@ -562,6 +620,7 @@ export class TabManager {
     wc.on('dom-ready', () => {
       this.applyRememberedZoom(tab)
       void this.o.blocker.pageParsed(wc)
+      void this.checkReadable(tab)
     })
     wc.on('did-finish-load', () => void this.o.blocker.pageParsed(wc))
     wc.on('page-title-updated', (_e, title) => {

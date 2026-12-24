@@ -43,6 +43,13 @@ export function isInternalPage(url: string): boolean {
   }
 }
 
+/** The page a reader page was made from; null for any other address. Only main opens reader pages. */
+export function readerSource(url: string): string | null {
+  if (!url.startsWith('boogle://reader/')) return null
+  const source = URL.parse(url)?.searchParams.get('url')
+  return source && isLoadable(source) ? source : null
+}
+
 /** A page of an installed extension. Only extensions and boogle itself open these, never websites. */
 export function isExtensionPage(url: string): boolean {
   return url.startsWith('chrome-extension://')

@@ -15,6 +15,8 @@ import {
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
 import { clearData, cookieSites, removeSite } from './profile/site-data'
+import { READER_CSP, readerHtml } from './reader/page'
+import type { ArticleStore } from './reader/reader'
 
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
@@ -112,6 +114,7 @@ export function handleInternalScheme(
   profile: Profile,
   data: Session,
   extensions: ExtensionHost,
+  articles: ArticleStore,
 ): void {
   ses.protocol.handle('boogle', async (request) => {
     const url = new URL(request.url)
@@ -147,6 +150,11 @@ export function handleInternalScheme(
         return page(extensionsHtml(token, extensions.list()), PAGE_CSP)
       case 'settings':
         return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
+      case 'reader': {
+        const article = articles.get(request.url)
+        if (article) return page(readerHtml(article), READER_CSP)
+        break
+      }
       case 'error': {
         const info = parseErrorUrl(request.url)
         if (info) return page(errorPageHtml(info), ERROR_CSP)

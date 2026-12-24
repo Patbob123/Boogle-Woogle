@@ -10,6 +10,7 @@ const tab = (id: number, url: string, title: string): TabInfo => ({
   url,
   title,
   favicon: null,
+  reader: 'no',
   loading: false,
   audible: false,
   muted: false,

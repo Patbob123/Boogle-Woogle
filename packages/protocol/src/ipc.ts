@@ -65,6 +65,8 @@ export const TabInfo = z.object({
   blocked: z.number().int(),
   /** Not loaded: put to sleep, or restored and not shown yet. */
   asleep: z.boolean(),
+  /** Reader mode: not for this page, on offer, or showing. */
+  reader: z.enum(['no', 'offer', 'on']),
 })
 export type TabInfo = z.infer<typeof TabInfo>
 
@@ -110,6 +112,7 @@ export const NavAction = z.enum([
   'stop',
   'home',
   'zoomReset',
+  'reader',
 ])
 export type NavAction = z.infer<typeof NavAction>
 
