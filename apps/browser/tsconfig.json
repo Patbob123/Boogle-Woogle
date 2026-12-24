@@ -5,5 +5,5 @@
     "types": ["node", "svelte"],
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "electron.vite.config.ts"]
+  "include": ["src/**/*.ts", "perf/**/*.ts", "src/**/*.svelte", "electron.vite.config.ts"]
 }

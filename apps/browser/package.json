@@ -10,7 +10,8 @@
     "start": "electron-vite preview",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run --passWithNoTests",
-    "test:e2e": "electron-vite build && playwright test"
+    "test:e2e": "electron-vite build && playwright test",
+    "perf": "electron-vite build && node perf/budget.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

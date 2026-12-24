@@ -6,6 +6,7 @@
   "scripts": {
     "test": "pnpm -r --if-present test",
     "test:e2e": "pnpm --filter boogle test:e2e",
+    "perf": "pnpm --filter boogle perf",
     "check": "biome check .",
     "typecheck": "pnpm -r --if-present typecheck"
   },
