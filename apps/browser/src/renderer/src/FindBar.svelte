@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { FindResult } from '@boogle/protocol'
+import { ui } from './ui.svelte'
 
 let { activeId }: { activeId: number | null } = $props()
 
@@ -16,6 +17,7 @@ function search(forward: boolean, next: boolean) {
 function close() {
   if (!open) return
   open = false
+  ui.finding = false
   result = { ordinal: 0, matches: 0 }
   window.boogle.findAction({ type: 'stop' })
 }
@@ -45,6 +47,7 @@ const currentTab = $derived(activeId)
 $effect(() => {
   void currentTab
   open = false
+  ui.finding = false
   result = { ordinal: 0, matches: 0 }
 })
 
@@ -68,6 +71,8 @@ function onkeydown(e: KeyboardEvent) {
       autocomplete="off"
       oninput={() => (text ? search(true, false) : (window.boogle.findAction({ type: 'stop' }), (result = { ordinal: 0, matches: 0 })))}
       {onkeydown}
+      onfocus={() => (ui.finding = true)}
+      onblur={() => (ui.finding = false)}
     />
     <span class="count" class:none={text && result.matches === 0}>
       {text ? `${result.ordinal}/${result.matches}` : ''}
@@ -105,7 +110,7 @@ function onkeydown(e: KeyboardEvent) {
     text-align: right;
   }
   .count.none {
-    color: #ff7aa8;
+    color: var(--danger);
   }
   button {
     width: 22px;

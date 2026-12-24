@@ -11,6 +11,10 @@ export type SleepAfter = z.infer<typeof SleepAfter>
 export const WindowOpacity = z.literal([100, 80, 55, 35])
 export type WindowOpacity = z.infer<typeof WindowOpacity>
 
+/** Where the colours come from. `desktop` is the user's own theme file, or dark without one. */
+export const ThemeMode = z.enum(['desktop', 'system', 'dark', 'light'])
+export type ThemeMode = z.infer<typeof ThemeMode>
+
 export const Settings = z.object({
   searchEngine: SearchEngineId.default('duckduckgo'),
   searchSuggestions: z.boolean().default(true),
@@ -19,6 +23,9 @@ export const Settings = z.object({
   blockAds: z.boolean().default(true),
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
+  theme: ThemeMode.default('desktop'),
+  /** Hide the bars until the mouse reaches the top of the window. */
+  compact: z.boolean().default(false),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -49,6 +56,8 @@ export const PageAction = z.discriminatedUnion('action', [
     blockAds: checkbox,
     sleepAfter: z.coerce.number().pipe(SleepAfter),
     windowOpacity: z.coerce.number().pipe(WindowOpacity),
+    theme: ThemeMode,
+    compact: checkbox,
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),

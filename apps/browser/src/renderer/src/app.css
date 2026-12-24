@@ -1,16 +1,19 @@
-/* Theme variables. Phase 2 overrides these from ~/.config/theme/theme.conf. */
+/* Colours. Main sends the theme's (theme.ts) at startup and when it changes; these are the dark ones. */
 :root {
   /* The window's own colour; settings decide how much of what lies behind shows through. */
-  --tint-base: rgb(24, 15, 38);
-  --tint-solid: rgb(18, 12, 28);
-  --surface: rgba(255, 255, 255, 0.07);
-  --surface-hover: rgba(255, 255, 255, 0.12);
-  --surface-active: rgba(255, 255, 255, 0.17);
+  --tint-base: #180f26;
+  --tint-solid: #120c1c;
   --text: #e8d9f0;
-  --text-muted: rgba(232, 217, 240, 0.72);
-  --border: rgba(255, 255, 255, 0.08);
   --accent: #ff6ec7;
-  --tint-private: rgb(60, 24, 108);
+  --warn: #ffc86b;
+  --danger: #ff7aa8;
+  /* The rest is made from those. */
+  --surface: color-mix(in srgb, var(--text) 7%, transparent);
+  --surface-hover: color-mix(in srgb, var(--text) 12%, transparent);
+  --surface-active: color-mix(in srgb, var(--text) 17%, transparent);
+  --text-muted: color-mix(in srgb, var(--text) 72%, transparent);
+  --border: color-mix(in srgb, var(--text) 9%, transparent);
+  --tint-private: color-mix(in srgb, var(--tint-base) 65%, #8040e0);
   --border-private: rgba(170, 120, 255, 0.35);
   --radius-pill: 999px;
   --radius-card: 12px;

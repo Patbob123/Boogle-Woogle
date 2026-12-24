@@ -15,8 +15,9 @@ import {
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
 import { clearData, cookieSites, removeSite } from './profile/site-data'
-import { READER_CSP, readerHtml } from './reader/page'
+import { readerCsp, readerHtml } from './reader/page'
 import type { ArticleStore } from './reader/reader'
+import { type Theme, themeCss } from './theme'
 
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
@@ -28,12 +29,6 @@ export function registerInternalScheme(): void {
 const ERROR_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"
 const PAGE_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-
-function page(html: string, csp: string): Response {
-  return new Response(html, {
-    headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp },
-  })
-}
 
 // The internal pages have no preload and no IPC. They change things by posting forms back here,
 // and this per-launch secret (which only our own pages ever contain) is what authorises a post.
@@ -115,7 +110,21 @@ export function handleInternalScheme(
   data: Session,
   extensions: ExtensionHost,
   articles: ArticleStore,
+  theme: () => Theme,
 ): void {
+  /** Every page's own styles are written in the theme's variables, which go in here. */
+  const page = (html: string, csp: string | ((themeStyle: string) => string)): Response => {
+    const css = themeCss(theme())
+    return new Response(
+      html.replace('<head>', () => `<head><style>${css}</style>`),
+      {
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': typeof csp === 'string' ? csp : csp(css),
+        },
+      },
+    )
+  }
   ses.protocol.handle('boogle', async (request) => {
     const url = new URL(request.url)
     if (request.method === 'POST') {
@@ -152,7 +161,7 @@ export function handleInternalScheme(
         return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
       case 'reader': {
         const article = articles.get(request.url)
-        if (article) return page(readerHtml(article), READER_CSP)
+        if (article) return page(readerHtml(article), readerCsp)
         break
       }
       case 'error': {

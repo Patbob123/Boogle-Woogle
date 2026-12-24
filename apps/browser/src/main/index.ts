@@ -21,6 +21,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
+  nativeTheme,
   type Session,
   session,
   type WebContents,
@@ -40,6 +41,7 @@ import { FaviconStore } from './profile/favicons'
 import { type SavedWindow, SessionStore } from './profile/session'
 import { ArticleStore } from './reader/reader'
 import { ZoomStore } from './tabs/zoom'
+import { ThemeSource } from './theme'
 import { NEWTAB_URL, resolveInput } from './url'
 import { BrowserWindowController } from './window'
 
@@ -54,6 +56,7 @@ let saved: SessionStore
 let lists: Adblock
 let blocker: PageBlocker
 let extensions: ExtensionHost
+let theme: ThemeSource
 const articles = new ArticleStore()
 
 /** Find the window whose chrome UI sent this message; anything else (pages, frames) gets nothing. */
@@ -81,7 +84,9 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
       for (const w of windows) w.tabs.capturing(wc)
     },
   )
-  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions, articles)
+  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions, articles, () =>
+    theme.get(),
+  )
   const pageBlocker = new PageBlocker(
     lists,
     sessionProfile.adblock,
@@ -122,6 +127,7 @@ function openWindow(
       blocker: windowBlocker,
       extensions: opts.private ? null : extensions,
       articles,
+      theme: () => theme.get(),
       partition,
       downloads: () => downloads.list(),
       newWindow: (o) => openWindow({ private: o?.private }),
@@ -193,6 +199,13 @@ function extensionHost(): ExtensionHost {
     hooks,
     join(app.getPath('userData'), 'Extensions'),
   )
+}
+
+/** Choosing light or dark also asks websites for it; the other modes leave that to the system. */
+function applyThemeMode(): void {
+  const mode = profile.settings.get().theme
+  nativeTheme.themeSource = mode === 'dark' || mode === 'light' ? mode : 'system'
+  theme.refresh()
 }
 
 /** Register a handler that only runs for the chrome UI of a window, with a validated payload. */
@@ -290,8 +303,19 @@ app.whenReady().then(async () => {
   // Before any tab exists, so restored tabs are filtered from their first request.
   await lists.load()
   profile = openProfile(app.getPath('userData'), () => {
+    applyThemeMode()
     for (const w of windows) w.profileChanged()
   })
+  theme = new ThemeSource({
+    file: join(app.getPath('appData'), 'theme', 'theme.conf'),
+    mode: () => profile.settings.get().theme,
+    systemIsDark: () => nativeTheme.shouldUseDarkColors,
+    onChange: () => {
+      for (const w of windows) w.themeChanged()
+    },
+  })
+  applyThemeMode()
+  nativeTheme.on('updated', () => theme.refresh())
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })

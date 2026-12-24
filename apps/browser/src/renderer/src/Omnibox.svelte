@@ -9,6 +9,10 @@ let editing = $state(false)
 let draft = $state('')
 let input = $state<HTMLInputElement>()
 
+$effect(() => {
+  ui.editing = editing
+})
+
 const shown = $derived(describeUrl(url))
 
 let local = $state<Suggestion[]>([])
@@ -260,7 +264,7 @@ function submit(e: SubmitEvent) {
     white-space: nowrap;
   }
   .status.warn {
-    color: #ffc86b;
+    color: var(--warn);
   }
   input,
   .display {

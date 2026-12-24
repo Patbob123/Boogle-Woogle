@@ -846,6 +846,127 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
   }
 })
 
+test('colours follow the theme file while running, and the settings', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const file = join(home, '.config', 'theme', 'theme.conf')
+  mkdirSync(join(home, '.config', 'theme'), { recursive: true })
+  const conf = (accent: string) =>
+    writeFileSync(file, `background=#001020\nforeground=#e0f0ff\naccent=${accent}\n`)
+  conf('#11aa22')
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const colour = (p: Page, name: string) =>
+      p.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n), name)
+    await expect.poll(() => colour(ui, '--accent')).toBe('#11aa22')
+    const newtab = await pageAt(app, 'boogle://newtab')
+    expect(await colour(newtab, '--accent')).toBe('#11aa22')
+
+    conf('#cc3300')
+    await expect.poll(() => colour(ui, '--accent')).toBe('#cc3300')
+    await expect.poll(() => colour(newtab, '--accent')).toBe('#cc3300')
+
+    await go(ui, 'boogle://settings')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.locator('select[name=theme]').selectOption('light')
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(() => colour(ui, '--text')).toBe('#2b1b38')
+    await expect.poll(() => colour(settings, '--text')).toBe('#2b1b38')
+    await expect
+      .poll(() => settings.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches))
+      .toBe(true)
+  } finally {
+    await app.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('compact mode hides the bars until they are wanted @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>local</title><p>some words</p>')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    /** Where the page is, and whether the bars' view or the page is on top. */
+    const stack = () =>
+      app.evaluate(({ BaseWindow }) => {
+        const views = BaseWindow.getAllWindows()[0]?.contentView.children as
+          | Electron.WebContentsView[]
+          | undefined
+        const isUi = (v?: Electron.WebContentsView) =>
+          !!v?.webContents.getURL().includes('renderer/index.html')
+        return {
+          y: views?.find((v) => !isUi(v))?.getBounds().y,
+          top: isUi(views?.at(-1)) ? 'bars' : 'page',
+        }
+      })
+    const shown = () => ui.locator('.bars').evaluate((e) => getComputedStyle(e).opacity === '1')
+    const shortcut = (keyCode: string, modifiers: ('control' | 'alt')[]) =>
+      app.evaluate(
+        ({ webContents }, input) => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+          wc?.sendInputEvent({ type: 'keyDown', ...input })
+        },
+        { keyCode, modifiers },
+      )
+
+    // The new tab page keeps its bars.
+    await shortcut('C', ['control', 'alt'])
+    await ui.waitForTimeout(200)
+    expect(await shown()).toBe(true)
+    expect(await stack()).toEqual({ y: 76, top: 'page' })
+
+    await go(ui, url)
+    await expect.poll(stack).toEqual({ y: 8, top: 'page' })
+    await expect.poll(shown).toBe(false)
+
+    // The mouse brings them out, and they stay while it is on them, also after switching tabs.
+    await ui.mouse.move(400, 3)
+    await expect.poll(stack).toEqual({ y: 8, top: 'bars' })
+    expect(await shown()).toBe(true)
+    await ui.mouse.move(400, 50)
+    await ui.getByRole('tab').click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'Duplicate' }).click()
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await ui.mouse.move(400, 3)
+    await expect.poll(stack).toEqual({ y: 8, top: 'bars' })
+    await ui.getByRole('tab').first().click()
+    await expect(ui.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true')
+    // Restacking views makes Chromium report where the desktop's real cursor is; ours is still here.
+    await ui.mouse.move(400, 50)
+    await ui.waitForTimeout(300)
+    expect(await stack()).toEqual({ y: 8, top: 'bars' })
+    await ui.mouse.move(400, 300)
+    await expect.poll(stack).toEqual({ y: 8, top: 'page' })
+    expect(await shown()).toBe(false)
+
+    // So does the keyboard.
+    await shortcut('L', ['control'])
+    await expect.poll(stack).toEqual({ y: 8, top: 'bars' })
+    await expect(ui.locator('.omnibox input')).toBeFocused()
+    await ui.keyboard.press('Escape')
+    await expect.poll(stack).toEqual({ y: 8, top: 'page' })
+    await shortcut('F', ['control'])
+    await expect.poll(stack).toEqual({ y: 8, top: 'bars' })
+    await expect(ui.getByPlaceholder('Find in page')).toBeFocused()
+    await ui.keyboard.press('Escape')
+    await expect.poll(stack).toEqual({ y: 8, top: 'page' })
+
+    await shortcut('C', ['control', 'alt'])
+    await expect.poll(stack).toEqual({ y: 76, top: 'page' })
+    await expect.poll(shown).toBe(true)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('idle background tabs sleep and wake up as they were', async () => {
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })

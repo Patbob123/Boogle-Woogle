@@ -10,6 +10,14 @@ describe('pageBounds', () => {
       height: 700 - CHROME_HEIGHT - INSET,
     })
   })
+  it('takes the space of the bars in compact mode', () => {
+    expect(pageBounds(1000, 700, false, 30, true)).toEqual({
+      x: INSET,
+      y: INSET,
+      width: 1000 - INSET * 2,
+      height: 700 - INSET * 2,
+    })
+  })
   it('fills the window in fullscreen', () => {
     expect(pageBounds(1000, 700, true)).toEqual({ x: 0, y: 0, width: 1000, height: 700 })
   })

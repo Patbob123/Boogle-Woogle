@@ -75,6 +75,11 @@ export class ExtensionPopup {
     this.view.setBounds(popupBounds({ width, height }, size, this.o.right))
   }
 
+  /** Back on top, after the views below it changed places. */
+  raise(): void {
+    if (!this.closed) this.o.win.contentView.addChildView(this.view)
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true

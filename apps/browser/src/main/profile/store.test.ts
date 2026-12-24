@@ -70,6 +70,7 @@ describe('settings', () => {
         searchEngine: 'brave',
         sleepAfter,
         windowOpacity: '55',
+        theme: 'desktop',
       })
     expect(save('30').data).toMatchObject({ sleepAfter: 30 })
     expect(save('0').data).toMatchObject({ sleepAfter: 0 })

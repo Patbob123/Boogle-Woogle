@@ -5,7 +5,7 @@ import type { Article } from './reader'
 const WORDS_PER_MINUTE = 230
 
 const STYLE = `
-  :root{color-scheme:dark;--bg:#16101f;--text:#e2d8ea;--muted:rgba(226,216,234,.6);--accent:#ff8fd3;--soft:rgba(255,255,255,.07)}
+  :root{--bg:var(--tint-solid);--muted:color-mix(in srgb,var(--text) 60%,transparent);--soft:color-mix(in srgb,var(--text) 8%,transparent)}
   body{margin:0;background:var(--bg);color:var(--text);font:19px/1.7 Charter,'Source Serif 4','Noto Serif',Georgia,serif}
   main{width:min(38em,88vw);margin:0 auto;padding:56px 0 96px;overflow-wrap:break-word}
   header{margin-bottom:40px;padding-bottom:22px;border-bottom:1px solid var(--soft)}
@@ -26,7 +26,8 @@ const STYLE = `
 `
 
 /** No scripts, forms or frames, and no styles but our own, whatever the article contains. */
-export const READER_CSP = `default-src 'none'; img-src https: http: data:; style-src 'sha256-${createHash('sha256').update(STYLE).digest('base64')}'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`
+export const readerCsp = (themeStyle: string): string =>
+  `default-src 'none'; img-src https: http: data:; style-src ${[STYLE, themeStyle].map((s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`).join(' ')}; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`
 
 export function readerHtml(a: Article): string {
   const minutes = Math.max(1, Math.round(a.words / WORDS_PER_MINUTE))

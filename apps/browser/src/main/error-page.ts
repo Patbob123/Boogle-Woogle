@@ -87,12 +87,12 @@ export function errorPageHtml(info: ErrorInfo): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>
   html,body{height:100%;margin:0}
-  body{display:grid;place-items:center;background:#120c1c;color:#e8d9f0;font:15px/1.5 system-ui,sans-serif}
+  body{display:grid;place-items:center;background:var(--tint-solid);color:var(--text);font:15px/1.5 system-ui,sans-serif}
   main{width:min(520px,86vw)}
   h1{font-weight:500;font-size:24px;margin:0 0 10px}
   p{margin:0 0 8px;opacity:.8}
   code{display:block;margin:14px 0 22px;font-size:12px;opacity:.5}
-  a.main{display:inline-block;padding:8px 20px;border-radius:999px;background:#ff6ec7;color:#120c1c;text-decoration:none;font-weight:500}
+  a.main{display:inline-block;padding:8px 20px;border-radius:999px;background:var(--accent);color:var(--tint-solid);text-decoration:none;font-weight:500}
 </style></head>
 <body><main><h1>${escapeHtml(title)}</h1><p>${body}</p><code>${desc}</code>${actions}</main></body></html>`
 }

@@ -167,6 +167,8 @@ export interface TabManagerOptions {
   /** null in private windows. */
   extensions: ExtensionHost | null
   articles: ArticleStore
+  /** Put a page on screen, above the chrome UI unless that is showing something over the page. */
+  attach: (view: WebContentsView) => void
   /** Where the page card goes, in window coordinates. */
   bounds: () => Bounds & { radius: number }
   onChange: (state: TabsState) => void
@@ -290,7 +292,7 @@ export class TabManager {
     }
     this.activeId = id
     next.wake()
-    this.o.win.contentView.addChildView(next.view)
+    this.o.attach(next.view)
     this.layout()
     this.o.extensions?.selectTab(next.wc)
     if (next.displayUrl) next.wc.focus()
@@ -558,6 +560,12 @@ export class TabManager {
   raiseActive(): void {
     const tab = this.active
     if (tab) this.o.win.contentView.addChildView(tab.view)
+  }
+
+  /** Recolour the internal pages that are open. */
+  restyle(css: string): void {
+    for (const { wc } of this.tabs)
+      if (wc.getURL().startsWith('boogle://')) void wc.insertCSS(css).catch(() => {})
   }
 
   devtools(): void {

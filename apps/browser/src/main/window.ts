@@ -25,6 +25,7 @@ import type { ArticleStore } from './reader/reader'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
+import { type Theme, themeCss, themeVars } from './theme'
 import { isExtensionPage, isLoadable, NEWTAB_URL, searchUrl } from './url'
 
 export interface WindowDeps {
@@ -33,6 +34,7 @@ export interface WindowDeps {
   /** null in private windows. */
   extensions: ExtensionHost | null
   articles: ArticleStore
+  theme: () => Theme
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
   downloads: () => DownloadInfo[]
@@ -52,6 +54,9 @@ export class BrowserWindowController {
   readonly private: boolean
   readonly prompts: PromptQueue
   private shownPrompt: number | null = null
+  /** The chrome UI is above the page, because it has something to show there. */
+  private overlay = false
+  private sentCompact = false
   private popup: ExtensionPopup | null = null
   private lastPopup = { id: '', closedAt: 0 }
 
@@ -96,18 +101,26 @@ export class BrowserWindowController {
       favicons: deps.profile.favicons,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
+      attach: (view) => {
+        this.win.contentView.addChildView(view)
+        if (this.overlay) this.win.contentView.addChildView(this.chrome)
+      },
       bounds: () => {
         const [w = 0, h = 0] = this.win.getContentSize()
         const fullscreen = this.win.isFullScreen()
         const extra =
           (deps.profile.settings.get().showBookmarksBar ? BOOKMARKS_BAR_HEIGHT : 0) +
           (this.shownPrompt !== null ? PROMPT_HEIGHT : 0)
-        return { ...pageBounds(w, h, fullscreen, extra), radius: fullscreen ? 0 : CARD_RADIUS }
+        return {
+          ...pageBounds(w, h, fullscreen, extra, this.compact),
+          radius: fullscreen ? 0 : CARD_RADIUS,
+        }
       },
       onChange: (state) => {
         this.send(Channel.tabsState, state)
         deps.onTabsChanged()
         this.syncPrompt()
+        this.syncCompact()
       },
       sleepAfter: () => deps.profile.settings.get().sleepAfter,
       notifies: (url) => {
@@ -167,6 +180,25 @@ export class BrowserWindowController {
     if ((prompt?.id ?? null) === this.shownPrompt) return
     this.shownPrompt = prompt?.id ?? null
     this.send(Channel.permissionPrompt, prompt)
+    this.tabs.layout()
+    this.syncCompact()
+  }
+
+  /**
+   * Are the bars hidden right now? Not on the new tab page, which is where you go to use them, and
+   * not while a site is waiting for an answer to a permission prompt.
+   */
+  private get compact(): boolean {
+    return (
+      this.deps.profile.settings.get().compact &&
+      !!this.tabs.active?.displayUrl &&
+      this.shownPrompt === null
+    )
+  }
+
+  private syncCompact(): void {
+    if (this.compact === this.sentCompact) return
+    this.sendLayout()
     this.tabs.layout()
   }
 
@@ -249,8 +281,16 @@ export class BrowserWindowController {
 
   /** Raise the (transparent) chrome UI over the page so popovers can draw there and catch outside clicks. */
   setOverlay(open: boolean): void {
+    this.overlay = open
     this.win.contentView.addChildView(this.chrome)
     if (!open) this.tabs.raiseActive()
+    this.popup?.raise()
+  }
+
+  /** The theme changed: recolour the chrome UI and the internal pages that are open. */
+  themeChanged(): void {
+    this.sendLayout()
+    this.tabs.restyle(themeCss(this.deps.theme(), true))
   }
 
   /** Settings or bookmarks changed: redraw what depends on them. */
@@ -324,6 +364,7 @@ export class BrowserWindowController {
       item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
       item('Bookmarks', 'Ctrl+Shift+O', { type: 'openPage', url: 'boogle://bookmarks' }),
       item('Show or hide bookmarks bar', 'Ctrl+Shift+B', { type: 'bookmarksBar' }),
+      item('Compact mode on or off', 'Ctrl+Alt+C', { type: 'compact' }),
       { type: 'separator' },
       item('Reader mode', 'Ctrl+Alt+R', { type: 'reader' }),
       item('Picture in picture', 'Ctrl+Shift+P', { type: 'pip' }),
@@ -358,11 +399,14 @@ export class BrowserWindowController {
   }
 
   private sendLayout(): void {
+    this.sentCompact = this.compact
     const layout: WindowLayout = {
       fullscreen: this.win.isFullScreen(),
       maximized: this.win.isMaximized(),
       private: this.private,
       opacity: this.deps.profile.settings.get().windowOpacity,
+      compact: this.sentCompact,
+      theme: themeVars(this.deps.theme()),
     }
     this.send(Channel.layout, layout)
   }
@@ -417,6 +461,11 @@ export class BrowserWindowController {
       case 'newPrivateWindow':
         this.deps.newWindow({ private: true })
         break
+      case 'compact': {
+        const { settings } = this.deps.profile
+        settings.update({ compact: !settings.get().compact })
+        break
+      }
       case 'reader':
         void tabs.toggleReader()
         break

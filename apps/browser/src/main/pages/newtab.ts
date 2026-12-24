@@ -59,7 +59,7 @@ const SCENE = `<svg class="scene" viewBox="0 0 1600 900" preserveAspectRatio="xM
 <path d="M1150 640h320v5h-320zM1150 664h320v8h-320zM1150 692h320v11h-320zM1150 723h320v14h-320z" fill="#000"/></mask>
 </defs>
 <rect width="1600" height="900" fill="url(#sky)"/>
-<g fill="var(--text)" opacity=".6">${STARS.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}</g>
+<g fill="var(--stars)" opacity=".6">${STARS.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}</g>
 <circle cx="1310" cy="650" r="330" fill="url(#glow)"/>
 <circle cx="1310" cy="650" r="120" fill="url(#sun)" mask="url(#slits)"/>
 <path fill="var(--hill-1)" d="M0 720C160 660 300 650 460 700S760 770 940 715S1290 660 1600 735V900H0Z"/>
@@ -69,9 +69,11 @@ const SCENE = `<svg class="scene" viewBox="0 0 1600 900" preserveAspectRatio="xM
 </svg>`
 
 const STYLE = `
-  :root{--bg:#120c1c;--sky:#23133a;--dusk:#5a2566;--text:#e8d9f0;--accent:#ff6ec7;--gold:#ffc86b;
-    --hill-1:#43205c;--hill-2:#301846;--hill-3:#1f1130;--hill-4:#150c21;
-    --glass:rgba(18,12,28,.5);--glass-hover:rgba(18,12,28,.75);--border:rgba(255,255,255,.12)}
+  :root{--bg:var(--tint-solid);--sky:var(--raised);--dusk:color-mix(in srgb,var(--raised) 72%,var(--accent));--gold:light-dark(color-mix(in srgb,var(--warn) 25%,#ffd890),var(--warn));--stars:light-dark(transparent,var(--text));
+    --hill-1:color-mix(in srgb,var(--raised) 86%,var(--accent));--hill-2:color-mix(in srgb,var(--raised) 95%,var(--accent));
+    --hill-3:color-mix(in srgb,var(--raised) 50%,var(--bg));--hill-4:color-mix(in srgb,var(--raised) 18%,var(--bg));
+    --glass:color-mix(in srgb,var(--bg) 50%,transparent);--glass-hover:color-mix(in srgb,var(--bg) 75%,transparent);
+    --border:color-mix(in srgb,var(--text) 14%,transparent)}
   html,body{height:100%;margin:0}
   body{display:grid;grid-template-rows:1fr auto;color:var(--text);font:15px system-ui,sans-serif}
   .scene{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
@@ -111,7 +113,7 @@ export function newTabHtml(
   const stat = (label: string, n: number) =>
     `<div><dt>${label}</dt><dd>${n.toLocaleString('en')}</dd></div>`
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>New tab</title><style>${STYLE}:root{--clear:${opacity === 100 ? 1 : (opacity / 200).toFixed(2)};background:rgb(24 15 38/${opacity}%)}</style></head>
+<html lang="en"><head><meta charset="utf-8"><title>New tab</title><style>${STYLE}:root{--clear:${opacity === 100 ? 1 : (opacity / 200).toFixed(2)};background:color-mix(in srgb,var(--tint-base) ${opacity}%,transparent)}</style></head>
 <body>${SCENE}<main><div id="time">${esc(time(now))}</div><div id="date">${esc(date(now))}</div>
 <form action="${esc(e.action)}" method="get">
 <input name="${esc(e.param)}" placeholder="Search the web" autocomplete="off"></form>

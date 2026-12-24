@@ -11,28 +11,30 @@ export function esc(s: string): string {
 }
 
 const CSS = `
+  :root{--field:color-mix(in srgb,var(--text) 8%,transparent);--field-hover:color-mix(in srgb,var(--text) 14%,transparent);
+    --muted:color-mix(in srgb,var(--text) 65%,transparent)}
   html,body{min-height:100%;margin:0}
-  body{background:#120c1c;color:#e8d9f0;font:14px system-ui,sans-serif}
+  body{background:var(--tint-solid);color:var(--text);font:14px system-ui,sans-serif}
   main{width:min(760px,90vw);margin:0 auto;padding:34px 0 60px}
   h1{font-weight:500;font-size:22px;margin:0 0 20px}
-  h2{font-weight:500;font-size:13px;margin:26px 0 8px;color:rgba(232,217,240,.6)}
+  h2{font-weight:500;font-size:13px;margin:26px 0 8px;color:var(--muted)}
   a{color:inherit;text-decoration:none}
-  input,select,button{font:inherit;color:inherit;border:1px solid rgba(255,255,255,.1);
-    border-radius:999px;background:rgba(255,255,255,.07);outline:none}
+  input,select,button{font:inherit;color:inherit;border:1px solid var(--field-hover);
+    border-radius:999px;background:var(--field);outline:none}
   input[type=search],input[type=text],input[type=url],select{height:34px;padding:0 16px}
-  input:focus,select:focus{border-color:#ff6ec7}
-  option{background:#120c1c}
-  input[type=checkbox]{accent-color:#ff6ec7}
+  input:focus,select:focus{border-color:var(--accent)}
+  option{background:var(--tint-solid)}
+  input[type=checkbox]{accent-color:var(--accent)}
   button{padding:6px 14px}
-  button:hover{background:rgba(255,255,255,.14)}
+  button:hover{background:var(--field-hover)}
   .search input{width:100%;box-sizing:border-box}
   .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px}
-  .row:hover{background:rgba(255,255,255,.06)}
+  .row:hover{background:var(--field)}
   .row a{display:flex;flex-direction:column;flex:1;min-width:0}
   .row a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .muted{color:rgba(232,217,240,.6);font-size:12px}
+  .muted{color:var(--muted);font-size:12px}
   .row button{padding:3px 10px;font-size:12px}
-  details summary{list-style:none;cursor:pointer;font-size:12px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.07)}
+  details summary{list-style:none;cursor:pointer;font-size:12px;padding:3px 10px;border-radius:999px;background:var(--field)}
   details[open]{flex-basis:100%}
   details form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
   .bm{flex-wrap:wrap}
@@ -226,6 +228,17 @@ export function settingsHtml(token: string, s: Settings): string {
         `<option value="${n}"${n === s.windowOpacity ? ' selected' : ''}>${label}</option>`,
     )
     .join('')
+  const theme = Object.entries({
+    desktop: 'From ~/.config/theme/theme.conf',
+    system: 'Light or dark, like the system',
+    dark: 'Dark',
+    light: 'Light',
+  })
+    .map(
+      ([id, label]) =>
+        `<option value="${id}"${id === s.theme ? ' selected' : ''}>${label}</option>`,
+    )
+    .join('')
   const check = (name: keyof Settings, label: string) =>
     `<label class="field"><span>${label}</span><input type="checkbox" name="${name}"${s[name] ? ' checked' : ''}></label>`
   return layout(
@@ -238,7 +251,9 @@ export function settingsHtml(token: string, s: Settings): string {
       ${check('blockAds', 'Block ads and trackers')}
       ${check('restoreSession', 'Reopen your windows and tabs on startup')}
       ${check('showBookmarksBar', 'Show the bookmarks bar')}
+      ${check('compact', 'Compact mode: hide the bars until the mouse reaches the top of the window (Ctrl+Alt+C)')}
       <label class="field"><span>Put background tabs to sleep to save memory</span><select name="sleepAfter">${sleep}</select></label>
+      <label class="field"><span>Colours</span><select name="theme">${theme}</select></label>
       <label class="field"><span>See-through window</span><select name="windowOpacity">${opacity}</select></label>
       <p><button>Save</button></p>`,
     )}`,

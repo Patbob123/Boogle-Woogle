@@ -32,6 +32,8 @@ let layout = $state<WindowLayout>({
   maximized: false,
   private: false,
   opacity: 100,
+  compact: false,
+  theme: {},
 })
 let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
@@ -47,6 +49,8 @@ $effect(() => {
     }),
     window.boogle.onLayout((l) => {
       layout = l
+      for (const [name, value] of Object.entries(l.theme))
+        document.documentElement.style.setProperty(name, value)
     }),
     window.boogle.onDownloads((d) => {
       downloads = d
@@ -70,7 +74,27 @@ $effect(() => {
 // Where the page card starts: the same rows as in main's layout.ts.
 let width = $state(0)
 let height = $state(0)
-const cardTop = $derived(76 + (bar.visible ? 30 : 0) + (prompt ? 38 : 0))
+const barsBottom = $derived(76 + (bar.visible ? 30 : 0))
+const cardTop = $derived(layout.compact ? 8 : barsBottom + (prompt ? 38 : 0))
+
+// Compact mode: the bars drop down over the page when the mouse gets to the top edge, and while
+// they are in use. The page is covered as long as they show, so every mouse move arrives here.
+let hover = $state(false)
+let hideTimer: ReturnType<typeof setTimeout> | undefined
+const peek = $derived(layout.compact && (hover || ui.editing || ui.finding || ui.popover !== null))
+function mouseAt(y: number) {
+  if (y < (peek ? barsBottom : 8)) {
+    clearTimeout(hideTimer)
+    hideTimer = undefined
+    hover = true
+  } else if (hover) {
+    // A moment of grace for a mouse that slips off.
+    hideTimer ??= setTimeout(() => {
+      hideTimer = undefined
+      hover = false
+    }, 150)
+  }
+}
 // A new tab page brings its own tint, but until it has loaded the card would be a hole.
 const blank = $derived(!active || (active.url === '' && active.loading))
 
@@ -115,9 +139,9 @@ function showReload() {
   ui.popover = 'reload'
 }
 
-// Tell main whether a popover is open so it can raise this UI above the page.
+// Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
-  window.boogle.setOverlay(ui.popover !== null)
+  window.boogle.setOverlay(ui.popover !== null || peek)
 })
 // Switching tabs dismisses popovers.
 const activeTabId = $derived(tabsState.activeId)
@@ -127,98 +151,101 @@ $effect(() => {
 })
 </script>
 
-<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} />
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => mouseAt(e.clientY)} />
+<svelte:document onmouseleave={() => mouseAt(Infinity)} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} style:--opacity="{layout.opacity}%">
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek style:--opacity="{layout.opacity}%">
   <div class="tint" style:clip-path={blank ? 'none' : tintPath(width, height, cardTop)}></div>
-  <header class="top">
-    <div class="controls">
-      <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
-      <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
-      <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
-    </div>
-    <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} />
-  </header>
-  <div class="toolbar">
-    <div class="nav">
-      <button
-        aria-label="Back"
-        disabled={!tabsState.canGoBack}
-        onpointerdown={(e) => pressStart(e, () => void showHistory('back'))}
-        onpointerup={pressEnd}
-        onpointerleave={pressEnd}
-        oncontextmenu={(e) => (e.preventDefault(), void showHistory('back'))}
-        onclick={(e) => press(e, 'back')}><Icon name="back" /></button>
-      <button
-        aria-label="Forward"
-        disabled={!tabsState.canGoForward}
-        onpointerdown={(e) => pressStart(e, () => void showHistory('forward'))}
-        onpointerup={pressEnd}
-        onpointerleave={pressEnd}
-        oncontextmenu={(e) => (e.preventDefault(), void showHistory('forward'))}
-        onclick={(e) => press(e, 'forward')}><Icon name="forward" /></button>
-      <button
-        aria-label={active?.loading ? 'Stop' : 'Reload'}
-        title={active?.loading ? 'Stop' : 'Reload (hold for more)'}
-        onpointerdown={(e) => pressStart(e, showReload)}
-        onpointerup={pressEnd}
-        onpointerleave={pressEnd}
-        oncontextmenu={(e) => (e.preventDefault(), showReload())}
-        onclick={(e) => press(e, active?.loading ? 'stop' : 'reload')}><Icon name={active?.loading ? 'close' : 'reload'} /></button>
-    </div>
-    <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
-    <div class="right">
-      {#if layout.private}<span class="badge">Private</span>{/if}
-      {#if active && active.reader !== 'no'}
+  <div class="bars">
+    <header class="top">
+      <div class="controls">
+        <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
+        <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
+        <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
+      </div>
+      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} />
+    </header>
+    <div class="toolbar">
+      <div class="nav">
         <button
-          class="menu-btn star"
-          class:on={active.reader === 'on'}
-          aria-label={active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'}
-          title="{active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'} (Ctrl+Alt+R)"
-          onclick={() => nav('reader')}><Icon name="reader" /></button>
-      {/if}
-      {#if /^https?:/.test(active?.url ?? '')}
+          aria-label="Back"
+          disabled={!tabsState.canGoBack}
+          onpointerdown={(e) => pressStart(e, () => void showHistory('back'))}
+          onpointerup={pressEnd}
+          onpointerleave={pressEnd}
+          oncontextmenu={(e) => (e.preventDefault(), void showHistory('back'))}
+          onclick={(e) => press(e, 'back')}><Icon name="back" /></button>
         <button
-          class="menu-btn star"
-          class:on={tabsState.bookmarked}
-          aria-label={tabsState.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-          onclick={() => window.boogle.toggleBookmark()}><Icon name="star" filled={tabsState.bookmarked} /></button>
-      {/if}
-      <FindBar activeId={tabsState.activeId} />
-      {#if active && active.zoom !== 100}
-        <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
-      {/if}
-      {#if tabsState.storeOffer}
-        {@const offer = tabsState.storeOffer}
-        <button class="store" disabled={offer.state !== 'add'} onclick={() => window.boogle.addStoreExtension()}>
-          {#if offer.state === 'add'}Add to Boogle{:else if offer.state === 'added'}Added{:else}Adding… {Math.round(offer.progress * 100)}%{/if}
-        </button>
-      {/if}
-      {#each buttons as b (b.id)}
+          aria-label="Forward"
+          disabled={!tabsState.canGoForward}
+          onpointerdown={(e) => pressStart(e, () => void showHistory('forward'))}
+          onpointerup={pressEnd}
+          onpointerleave={pressEnd}
+          oncontextmenu={(e) => (e.preventDefault(), void showHistory('forward'))}
+          onclick={(e) => press(e, 'forward')}><Icon name="forward" /></button>
         <button
-          class="menu-btn ext"
-          aria-label={b.title}
-          title={b.title}
-          onclick={(e) => clickExtension(e, b.id, 'main')}
-          oncontextmenu={(e) => clickExtension(e, b.id, 'menu')}
-        >
-          {#if b.icon}<img src={b.icon} alt="" />{:else}{b.title.slice(0, 1)}{/if}
-          {#if b.badge}<span class="count" style:background={b.badgeColor}>{b.badge}</span>{/if}
-        </button>
-      {/each}
-      <Downloads list={downloads} />
-      <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
+          aria-label={active?.loading ? 'Stop' : 'Reload'}
+          title={active?.loading ? 'Stop' : 'Reload (hold for more)'}
+          onpointerdown={(e) => pressStart(e, showReload)}
+          onpointerup={pressEnd}
+          onpointerleave={pressEnd}
+          oncontextmenu={(e) => (e.preventDefault(), showReload())}
+          onclick={(e) => press(e, active?.loading ? 'stop' : 'reload')}><Icon name={active?.loading ? 'close' : 'reload'} /></button>
+      </div>
+      <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
+      <div class="right">
+        {#if layout.private}<span class="badge">Private</span>{/if}
+        {#if active && active.reader !== 'no'}
+          <button
+            class="menu-btn star"
+            class:on={active.reader === 'on'}
+            aria-label={active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'}
+            title="{active.reader === 'on' ? 'Leave reader mode' : 'Reader mode'} (Ctrl+Alt+R)"
+            onclick={() => nav('reader')}><Icon name="reader" /></button>
+        {/if}
+        {#if /^https?:/.test(active?.url ?? '')}
+          <button
+            class="menu-btn star"
+            class:on={tabsState.bookmarked}
+            aria-label={tabsState.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+            onclick={() => window.boogle.toggleBookmark()}><Icon name="star" filled={tabsState.bookmarked} /></button>
+        {/if}
+        <FindBar activeId={tabsState.activeId} />
+        {#if active && active.zoom !== 100}
+          <button class="zoom" title="Reset zoom" onclick={() => nav('zoomReset')}>{active.zoom}%</button>
+        {/if}
+        {#if tabsState.storeOffer}
+          {@const offer = tabsState.storeOffer}
+          <button class="store" disabled={offer.state !== 'add'} onclick={() => window.boogle.addStoreExtension()}>
+            {#if offer.state === 'add'}Add to Boogle{:else if offer.state === 'added'}Added{:else}Adding… {Math.round(offer.progress * 100)}%{/if}
+          </button>
+        {/if}
+        {#each buttons as b (b.id)}
+          <button
+            class="menu-btn ext"
+            aria-label={b.title}
+            title={b.title}
+            onclick={(e) => clickExtension(e, b.id, 'main')}
+            oncontextmenu={(e) => clickExtension(e, b.id, 'menu')}
+          >
+            {#if b.icon}<img src={b.icon} alt="" />{:else}{b.title.slice(0, 1)}{/if}
+            {#if b.badge}<span class="count" style:background={b.badgeColor}>{b.badge}</span>{/if}
+          </button>
+        {/each}
+        <Downloads list={downloads} />
+        <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
+      </div>
     </div>
+    {#if bar.visible}
+      <div class="bookmarks">
+        {#each bar.items as b (b.id)}
+          <button onclick={() => window.boogle.openBookmark({ id: b.id })}>{b.folder ? '📁 ' : ''}{b.title}</button>
+        {:else}
+          <span>Bookmarks you add with Ctrl+D show up here</span>
+        {/each}
+      </div>
+    {/if}
   </div>
-  {#if bar.visible}
-    <div class="bookmarks">
-      {#each bar.items as b (b.id)}
-        <button onclick={() => window.boogle.openBookmark({ id: b.id })}>{b.folder ? '📁 ' : ''}{b.title}</button>
-      {:else}
-        <span>Bookmarks you add with Ctrl+D show up here</span>
-      {/each}
-    </div>
-  {/if}
   {#if prompt}
     {@const p = prompt}
     <div class="prompt" role="alertdialog" aria-label="Permission request">
@@ -297,8 +324,28 @@ $effect(() => {
     -webkit-app-region: no-drag;
   }
   /* Drag areas swallow clicks, and a click outside has to close the popover. */
-  .frame.popover :is(.top, .toolbar, .bookmarks) {
+  .frame:is(.popover, .compact) :is(.top, .toolbar, .bookmarks) {
     -webkit-app-region: no-drag;
+  }
+  /* They hide and show by the mouse, which drag areas would swallow. Hidden ones can still take the
+     keyboard, which is what brings them out. */
+  .compact .bars {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 5;
+    border-radius: 0 0 var(--radius-card) var(--radius-card);
+    background: var(--tint-base);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .compact:not(.peek) .bars {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .compact.peek .bars {
+    animation: drop 0.13s ease-out;
+  }
+  @keyframes drop {
+    from { transform: translateY(-100%); }
   }
   .controls {
     display: flex;

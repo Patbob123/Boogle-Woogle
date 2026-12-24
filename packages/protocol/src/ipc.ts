@@ -47,6 +47,10 @@ export const WindowLayout = z.object({
   private: z.boolean(),
   /** How solid the window is, in percent. */
   opacity: z.number(),
+  /** Compact mode is hiding the bars: they only show, over the page, when asked for. */
+  compact: z.boolean(),
+  /** CSS variables with the theme's colours. */
+  theme: z.record(z.string(), z.string()),
 })
 export type WindowLayout = z.infer<typeof WindowLayout>
 

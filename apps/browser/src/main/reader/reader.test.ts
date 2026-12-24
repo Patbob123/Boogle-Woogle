@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isInternalPage, isTabUrl, readerSource } from '../url'
-import { READER_CSP, readerHtml } from './page'
+import { readerCsp, readerHtml } from './page'
 import { type Article, ArticleStore } from './reader'
 
 const article: Article = {
@@ -35,7 +35,8 @@ describe('reader mode', () => {
     const html = readerHtml(article)
     expect(html).toContain('A &lt;b&gt;title')
     expect(html).toContain('3 min read')
-    expect(READER_CSP).toContain("default-src 'none'")
-    expect(READER_CSP).not.toContain('script-src')
+    const csp = readerCsp(':root{}')
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).not.toContain('script-src')
   })
 })

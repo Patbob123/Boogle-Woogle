@@ -22,8 +22,10 @@ export function pageBounds(
   fullscreen: boolean,
   /** Height of the optional rows under the toolbar (bookmarks bar, permission prompt). */
   extra = 0,
+  /** Compact mode: no rows at all, so the card gets their space. */
+  compact = false,
 ): Bounds {
-  const top = CHROME_HEIGHT + extra
+  const top = compact ? INSET : CHROME_HEIGHT + extra
   if (fullscreen) return { x: 0, y: 0, width, height }
   return {
     x: INSET,
