@@ -34,6 +34,10 @@ const MIGRATIONS = [
   `ALTER TABLE extensions ADD COLUMN store_id TEXT; ALTER TABLE extensions ADD COLUMN next_path TEXT;`,
   `CREATE TABLE blocked (day TEXT PRIMARY KEY, count INTEGER NOT NULL);`,
   `CREATE TABLE favicons (host TEXT PRIMARY KEY, icon TEXT NOT NULL, saved_at INTEGER NOT NULL);`,
+  // Bookmarks can be put in order; and the bar now shows unless it is turned off from here on.
+  `ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+   UPDATE bookmarks SET position = id;
+   DELETE FROM settings WHERE key = 'showBookmarksBar';`,
 ]
 
 export function openDb(file: string): Db {

@@ -9,6 +9,8 @@ import type {
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
+import BookmarkEditor from './BookmarkEditor.svelte'
+import Bookmarks from './Bookmarks.svelte'
 import Downloads from './Downloads.svelte'
 import { PERMISSION_LABELS, tintPath } from './display'
 import FindBar from './FindBar.svelte'
@@ -192,7 +194,7 @@ $effect(() => {
           oncontextmenu={(e) => (e.preventDefault(), showReload())}
           onclick={(e) => press(e, active?.loading ? 'stop' : 'reload')}><Icon name={active?.loading ? 'close' : 'reload'} /></button>
       </div>
-      <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active?.blocked ?? 0} loading={active?.loading ?? false} />
+      <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active ? active.blocked : 0} loading={active?.loading ?? false} />
       <div class="right">
         {#if layout.private}<span class="badge">Private</span>{/if}
         {#if active && active.reader !== 'no'}
@@ -207,8 +209,9 @@ $effect(() => {
           <button
             class="menu-btn star"
             class:on={tabsState.bookmarked}
-            aria-label={tabsState.bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-            onclick={() => window.boogle.toggleBookmark()}><Icon name="star" filled={tabsState.bookmarked} /></button>
+            aria-label={tabsState.bookmarked ? 'Edit bookmark' : 'Bookmark this page'}
+            title="{tabsState.bookmarked ? 'Edit bookmark' : 'Bookmark this page'} (Ctrl+D)"
+            onclick={() => window.boogle.bookmarkPage()}><Icon name="star" filled={tabsState.bookmarked} /></button>
         {/if}
         <FindBar activeId={tabsState.activeId} />
         {#if active && active.zoom !== 100}
@@ -237,13 +240,7 @@ $effect(() => {
       </div>
     </div>
     {#if bar.visible}
-      <div class="bookmarks">
-        {#each bar.items as b (b.id)}
-          <button onclick={() => window.boogle.openBookmark({ id: b.id })}>{b.folder ? '📁 ' : ''}{b.title}</button>
-        {:else}
-          <span>Bookmarks you add with Ctrl+D show up here</span>
-        {/each}
-      </div>
+      <Bookmarks items={bar.items} />
     {/if}
   </div>
   {#if prompt}
@@ -255,6 +252,7 @@ $effect(() => {
       <button aria-label="Not now" onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'dismiss' })}>×</button>
     </div>
   {/if}
+  <BookmarkEditor />
   <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'reload'}
     <div class="hist reload" role="menu">
@@ -313,18 +311,16 @@ $effect(() => {
     -webkit-app-region: drag;
   }
   /* The empty parts of the bars move the window; a double click there maximizes it. */
-  .toolbar,
-  .bookmarks {
+  .toolbar {
     -webkit-app-region: drag;
   }
   .toolbar :global(button),
   .toolbar :global(form),
-  .toolbar :global(input),
-  .bookmarks button {
+  .toolbar :global(input) {
     -webkit-app-region: no-drag;
   }
   /* Drag areas swallow clicks, and a click outside has to close the popover. */
-  .frame:is(.popover, .compact) :is(.top, .toolbar, .bookmarks) {
+  .frame:is(.popover, .compact) :is(.top, .toolbar, :global(.bookmarks)) {
     -webkit-app-region: no-drag;
   }
   /* They hide and show by the mouse, which drag areas would swallow. Hidden ones can still take the
@@ -476,37 +472,6 @@ $effect(() => {
   }
   .star.on {
     color: var(--accent);
-  }
-  .bookmarks {
-    height: 30px;
-    display: flex;
-    align-items: flex-start;
-    gap: 2px;
-    padding: 0 12px;
-    overflow: hidden;
-  }
-  .bookmarks span {
-    padding: 4px 10px;
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-  .bookmarks button {
-    flex: none;
-    max-width: 170px;
-    height: 24px;
-    padding: 0 10px;
-    overflow: hidden;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .bookmarks button:hover {
-    background: var(--surface-hover);
   }
   .menu-btn:hover {
     background: var(--surface-hover);

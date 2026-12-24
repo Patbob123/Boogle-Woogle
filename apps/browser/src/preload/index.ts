@@ -1,5 +1,6 @@
 import {
   type BoogleApi,
+  type BookmarkEdit,
   type BookmarksBar,
   Channel,
   type DownloadInfo,
@@ -29,8 +30,9 @@ const api: BoogleApi = {
   setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
   appMenu: () => ipcRenderer.send(Channel.appMenu),
   onBookmarks: (cb) => listen<BookmarksBar>(Channel.bookmarksState, cb),
-  toggleBookmark: () => ipcRenderer.send(Channel.bookmarkToggle),
-  openBookmark: (req) => ipcRenderer.send(Channel.bookmarkOpen, req),
+  bookmarkPage: () => ipcRenderer.send(Channel.bookmarkPage),
+  bookmarkAction: (action) => ipcRenderer.send(Channel.bookmarkAction, action),
+  onBookmarkEdit: (cb) => listen<BookmarkEdit>(Channel.bookmarkEdit, cb),
   suggest: (req) => ipcRenderer.invoke(Channel.suggest, req),
   onPermissionPrompt: (cb) => listen<PermissionPrompt | null>(Channel.permissionPrompt, cb),
   answerPermission: (a) => ipcRenderer.send(Channel.permissionAnswer, a),

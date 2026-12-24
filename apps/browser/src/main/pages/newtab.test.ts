@@ -13,7 +13,7 @@ it('allows exactly the script that is on the page', () => {
 it('shows the time, the counts and escaped titles', () => {
   const html = newTabHtml(
     'duckduckgo',
-    [{ url: 'https://a.test/', title: '<b>x', visitedAt: 0, visits: 1 }],
+    [{ url: 'https://a.test/', title: '<b>x' }],
     { today: 3, week: 40, total: 12345 },
     80,
     new Date(2026, 11, 23, 9, 5),

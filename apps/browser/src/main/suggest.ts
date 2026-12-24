@@ -19,7 +19,8 @@ export function localSuggestions(
     if (out.size < 3) out.set(t.url, { kind: 'tab', title: t.title, url: t.url, tabId: t.id })
   }
   for (const b of profile.bookmarks.search(text, 3)) {
-    if (b.url && !out.has(b.url)) out.set(b.url, { kind: 'bookmark', title: b.title, url: b.url })
+    if (b.url && !out.has(b.url))
+      out.set(b.url, { kind: 'bookmark', title: b.title || b.url, url: b.url })
   }
   for (const h of profile.history.frequent(text, limit)) {
     if (!out.has(h.url)) out.set(h.url, { kind: 'history', title: h.title, url: h.url })

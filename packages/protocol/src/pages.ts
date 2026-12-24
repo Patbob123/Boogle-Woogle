@@ -19,7 +19,7 @@ export const Settings = z.object({
   searchEngine: SearchEngineId.default('duckduckgo'),
   searchSuggestions: z.boolean().default(true),
   restoreSession: z.boolean().default(true),
-  showBookmarksBar: z.boolean().default(false),
+  showBookmarksBar: z.boolean().default(true),
   blockAds: z.boolean().default(true),
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
@@ -59,6 +59,7 @@ export const PageAction = z.discriminatedUnion('action', [
     theme: ThemeMode,
     compact: checkbox,
   }),
+  z.object({ action: z.literal('browser.default') }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),
   z.object({ action: z.literal('site.remove'), domain: z.string().min(1).max(255) }),
@@ -87,7 +88,7 @@ export const PageAction = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('bookmarks.update'),
     id,
-    title: z.string().trim().min(1).max(500),
+    title: z.string().trim().max(500),
     url: z
       .string()
       .max(8192)

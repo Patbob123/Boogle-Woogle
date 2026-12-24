@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import {
+  type BookmarkAction,
+  type BookmarkEdit,
   type BookmarksBar,
   Channel,
   type DownloadInfo,
@@ -12,7 +14,16 @@ import {
   type SuggestRequest,
   type WindowLayout,
 } from '@boogle/protocol'
-import { BaseWindow, Menu, net, session, type WebContents, WebContentsView } from 'electron'
+import {
+  app,
+  BaseWindow,
+  Menu,
+  nativeImage,
+  net,
+  session,
+  type WebContents,
+  WebContentsView,
+} from 'electron'
 import type { ExtensionHost } from './extensions/host'
 import { ExtensionPopup } from './extensions/popup'
 import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
@@ -20,6 +31,7 @@ import type { PageBlocker } from './net/adblock'
 import { originOf, PromptQueue } from './net/permissions'
 import { print, savePdf } from './print'
 import type { Profile } from './profile'
+import type { Bookmark } from './profile/bookmarks'
 import type { SavedWindow } from './profile/session'
 import type { ArticleStore } from './reader/reader'
 import { engineSuggestions, localSuggestions } from './suggest'
@@ -100,6 +112,7 @@ export class BrowserWindowController {
       history: this.private ? null : deps.profile.history,
       favicons: deps.profile.favicons,
       isBookmarked: (url) => deps.profile.bookmarks.has(url),
+      onNewIcon: () => this.sendBookmarks(),
       searchUrl: (q) => searchUrl(q, deps.profile.settings.get().searchEngine),
       attach: (view) => {
         this.win.contentView.addChildView(view)
@@ -165,7 +178,7 @@ export class BrowserWindowController {
       deps.onClosed(this)
     })
 
-    const devUrl = process.env.ELECTRON_RENDERER_URL
+    const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
     if (devUrl) void wc.loadURL(devUrl)
     else void wc.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 
@@ -295,46 +308,149 @@ export class BrowserWindowController {
 
   /** Settings or bookmarks changed: redraw what depends on them. */
   profileChanged(): void {
-    const { settings, bookmarks } = this.deps.profile
-    const bar: BookmarksBar = {
-      visible: settings.get().showBookmarksBar,
-      items: bookmarks
-        .children(null)
-        .map((b) => ({ id: b.id, title: b.title, folder: b.url === null })),
-    }
-    this.send(Channel.bookmarksState, bar)
+    this.sendBookmarks()
     this.sendLayout()
     this.tabs.layout()
     this.tabs.notify()
   }
 
-  toggleBookmark(): void {
-    const tab = this.tabs.active
-    if (tab && isLoadable(tab.displayUrl)) {
-      this.deps.profile.bookmarks.toggle(tab.displayUrl, tab.info().title)
+  private sendBookmarks(): void {
+    const { settings, bookmarks, favicons } = this.deps.profile
+    const bar: BookmarksBar = {
+      visible: settings.get().showBookmarksBar,
+      items: bookmarks
+        .children(null)
+        .map(({ id, title, url }) => ({ id, title, url, icon: url && favicons.get(url) })),
     }
+    this.send(Channel.bookmarksState, bar)
   }
 
-  /** A click on the bookmarks bar: open the bookmark, or show the folder as a native menu. */
-  openBookmark(id: number): void {
+  /** The star and Ctrl+D: bookmark the page if it isn't yet, and offer to change or remove it. */
+  bookmarkPage(): void {
+    const tab = this.tabs.active
+    if (!tab || !isLoadable(tab.displayUrl)) return
+    const { bookmarks } = this.deps.profile
+    const known = bookmarks.find(tab.displayUrl)
+    this.editBookmark(
+      known?.id ?? bookmarks.add(tab.info().title || tab.displayUrl, tab.displayUrl),
+      !known,
+    )
+  }
+
+  private editBookmark(id: number, added = false): void {
     const { bookmarks } = this.deps.profile
     const node = bookmarks.get(id)
     if (!node) return
-    if (node.url !== null) {
-      this.tabs.navigate(node.url)
-      return
+    const edit: BookmarkEdit = {
+      id,
+      title: node.title,
+      parent: node.parent,
+      added,
+      folder: node.url === null,
+      folders: [
+        { id: null, label: 'Bookmarks bar' },
+        ...bookmarks
+          .folders(id)
+          .map((f) => ({ id: f.id, label: `${'\u2003'.repeat(f.depth + 1)}${f.title}` })),
+      ],
     }
-    const build = (parent: number): Electron.MenuItemConstructorOptions[] => {
-      const items = bookmarks
-        .children(parent)
-        .map((b) =>
-          b.url === null
-            ? { label: b.title, submenu: build(b.id) }
-            : { label: b.title, click: () => this.tabs.navigate(b.url as string) },
-        )
-      return items.length ? items : [{ label: '(empty)', enabled: false }]
+    this.chrome.webContents.focus()
+    this.send(Channel.bookmarkEdit, edit)
+  }
+
+  bookmarkAction(a: BookmarkAction): void {
+    const { bookmarks } = this.deps.profile
+    switch (a.type) {
+      case 'open': {
+        const node = bookmarks.get(a.id)
+        if (node?.url) this.openLink(node.url, a.newTab)
+        else if (node) this.popupMenu(this.bookmarkItems(bookmarks.children(a.id)))
+        break
+      }
+      case 'more':
+        this.popupMenu(this.bookmarkItems(bookmarks.children(null).slice(a.from)))
+        break
+      case 'menu':
+        this.bookmarkMenu(a.id)
+        break
+      case 'save': {
+        const node = bookmarks.get(a.id)
+        if (!node) break
+        // A folder without a name couldn't be picked from a list.
+        const title = a.title || (node.url === null ? node.title : '')
+        if (node.title !== title || node.parent !== a.parent)
+          bookmarks.update(a.id, { title, parent: a.parent })
+        break
+      }
+      case 'remove':
+        bookmarks.remove(a.id)
+        break
+      case 'place':
+        bookmarks.place(a.id, a.before)
+        break
+      case 'file': {
+        const node = bookmarks.get(a.id)
+        if (node) bookmarks.update(a.id, { title: node.title, parent: a.folder })
+        break
+      }
+      case 'leave':
+        this.tabs.active?.wc.focus()
+        break
     }
-    Menu.buildFromTemplate(build(id)).popup({ window: this.win })
+  }
+
+  private openLink(url: string, newTab: boolean): void {
+    if (newTab) this.tabs.create(url, { activate: false })
+    else this.tabs.navigate(url)
+  }
+
+  private popupMenu(items: Electron.MenuItemConstructorOptions[]): void {
+    Menu.buildFromTemplate(items).popup({ window: this.win })
+  }
+
+  /** Bookmarks as a menu, with folders as submenus. Ctrl+click opens in a new tab. */
+  private bookmarkItems(nodes: Bookmark[]): Electron.MenuItemConstructorOptions[] {
+    const { bookmarks, favicons } = this.deps.profile
+    if (!nodes.length) return [{ label: '(empty)', enabled: false }]
+    return nodes.map(({ id, title, url }) => {
+      const name = title || url || ''
+      const label = (name.length > 60 ? `${name.slice(0, 60)}…` : name).replaceAll('&', '&&')
+      if (url === null) return { label, submenu: this.bookmarkItems(bookmarks.children(id)) }
+      const icon = nativeImage.createFromDataURL(favicons.get(url) ?? '')
+      return {
+        label,
+        icon: icon.isEmpty() ? undefined : icon.resize({ width: 16, height: 16 }),
+        click: (_item, _win, e) => this.openLink(url, !!e.ctrlKey),
+      }
+    })
+  }
+
+  private bookmarkMenu(id: number): void {
+    const { bookmarks } = this.deps.profile
+    const node = bookmarks.get(id)
+    if (!node) return
+    const urls = node.url === null ? bookmarks.children(id).flatMap((b) => b.url ?? []) : [node.url]
+    this.popupMenu([
+      {
+        label: node.url === null ? `Open all in new tabs (${urls.length})` : 'Open in new tab',
+        enabled: urls.length > 0,
+        click: () => {
+          for (const url of urls) this.openLink(url, true)
+        },
+      },
+      { type: 'separator' },
+      { label: 'Edit…', click: () => this.editBookmark(id) },
+      {
+        label: node.url === null ? 'Remove folder and its bookmarks' : 'Remove',
+        click: () => bookmarks.remove(id),
+      },
+      { type: 'separator' },
+      {
+        label: 'Manage bookmarks',
+        click: () => this.runCommand({ type: 'openPage', url: 'boogle://bookmarks' }),
+      },
+      { label: 'Hide bookmarks bar', click: () => this.runCommand({ type: 'bookmarksBar' }) },
+    ])
   }
 
   async suggest(req: SuggestRequest): Promise<Suggestion[]> {
@@ -482,7 +598,7 @@ export class BrowserWindowController {
         tabs.create(c.url)
         break
       case 'bookmark':
-        this.toggleBookmark()
+        this.bookmarkPage()
         break
       case 'bookmarksBar': {
         const { settings } = this.deps.profile

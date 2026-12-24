@@ -23,3 +23,8 @@ playwright-report/
 *.sqlite
 *.sqlite-journal
 *.log
+
+# makepkg
+*.pkg.tar.zst
+apps/browser/packaging/arch/pkg/
+apps/browser/packaging/arch/src/

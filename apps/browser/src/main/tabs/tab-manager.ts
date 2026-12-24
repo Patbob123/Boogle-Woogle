@@ -18,6 +18,7 @@ import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-pa
 import type { ExtensionHost } from '../extensions/host'
 import type { Bounds } from '../layout'
 import type { PageBlocker } from '../net/adblock'
+import { originOf } from '../net/permissions'
 import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
@@ -48,11 +49,14 @@ class Tab {
   view: WebContentsView
   title = ''
   favicon: string | null = null
+  /** Goes up with every new page and icon list, so a slow download can't replace a newer icon. */
+  iconRun = 0
   audible = false
   pinned = false
-  blocked = 0
+  /** Blocked requests by the origin of their page: the last ones of a page can come after the next has begun. */
+  blocked = new Map<string, number>()
   /** What `blocked` was when the latest navigation started. */
-  blockedBefore = 0
+  blockedBefore = new Map<string, number>()
   /** The address of a tab that isn't loaded (restored or asleep), until it is shown and loads it. */
   pending: string | null = null
   /** A sleeping tab's back/forward list, with the scroll positions and form contents. */
@@ -133,7 +137,13 @@ class Tab {
     return isNewTab(url) ? '' : (readerSource(url) ?? url)
   }
 
-  info(): TabInfo {
+  /** The origin its blocked requests are counted under; in reader mode, that of the site. */
+  get site(): string {
+    return originOf(readerSource(this.displayUrl) ?? this.displayUrl) ?? ''
+  }
+
+  /** `letThrough`: the user turned ad blocking off for this site. */
+  info(letThrough = false): TabInfo {
     return {
       id: this.id,
       title: this.title || this.wc.getTitle() || '',
@@ -144,7 +154,7 @@ class Tab {
       muted: this.wc.audioMuted,
       pinned: this.pinned,
       zoom: levelToPercent(this.wc.getZoomLevel()),
-      blocked: this.blocked,
+      blocked: letThrough ? null : (this.blocked.get(this.site) ?? 0),
       asleep: this.pending !== null,
       reader: readerSource(this.wc.getURL()) ? 'on' : this.readable ? 'offer' : 'no',
     }
@@ -163,6 +173,8 @@ export interface TabManagerOptions {
   favicons: FaviconStore
   searchUrl: (query: string) => string
   isBookmarked: (url: string) => boolean
+  /** A site's stored icon has changed. */
+  onNewIcon: () => void
   blocker: PageBlocker
   /** null in private windows. */
   extensions: ExtensionHost | null
@@ -208,7 +220,9 @@ export class TabManager {
   state(): TabsState {
     const nav = this.active?.wc.navigationHistory
     return {
-      tabs: this.tabs.map((t) => t.info()),
+      tabs: this.tabs.map((t) =>
+        t.info(this.o.blocker.isLetThrough(readerSource(t.displayUrl) ?? t.displayUrl)),
+      ),
       activeId: this.activeId,
       canGoBack: !!nav?.canGoBack(),
       canGoForward: !!nav?.canGoForward(),
@@ -226,11 +240,12 @@ export class TabManager {
     }, 16)
   }
 
-  /** A request of this page was blocked. Pages can cause hundreds, so the count updates lazily. */
-  countBlocked(wc: WebContents): void {
+  /** A request of a page in this tab was blocked. Pages can cause hundreds, so the count updates lazily. */
+  countBlocked(wc: WebContents, page: string): void {
     const tab = this.tabs.find((t) => t.view.webContents === wc)
     if (!tab) return
-    tab.blocked++
+    const site = originOf(page) ?? ''
+    tab.blocked.set(site, (tab.blocked.get(site) ?? 0) + 1)
     this.countTimer ??= setTimeout(() => {
       this.countTimer = null
       this.notify()
@@ -584,11 +599,15 @@ export class TabManager {
   private async loadIcon(tab: Tab, urls: string[]): Promise<void> {
     const wc = tab.wc
     const page = wc.getURL()
+    const run = ++tab.iconRun
     for (const url of urls) {
       const icon = await fetchIcon(url, (u, init) => wc.session.fetch(u, init))
-      if (wc.isDestroyed() || tab.wc !== wc || wc.getURL() !== page) return
+      if (wc.isDestroyed() || tab.wc !== wc || tab.iconRun !== run) return
       if (!icon) continue
-      this.o.favicons.set(page, icon)
+      if (this.o.favicons.get(page) !== icon) {
+        this.o.favicons.set(page, icon)
+        this.o.onNewIcon()
+      }
       tab.favicon = icon
       this.notify()
       return
@@ -613,13 +632,15 @@ export class TabManager {
       tab.waking = false
       tab.capturing = false
       tab.playing = false
+      tab.iconRun++
       // The site's icon from last time, until the page says what it is now.
       tab.favicon = this.o.favicons.get(tab.displayUrl)
       tab.readable = false
       tab.view.setBackgroundColor(isNewTab(url) ? CLEAR : CANVAS)
       // Not simply 0: the new page's first requests may already have been counted.
-      tab.blocked -= tab.blockedBefore
-      tab.blockedBefore = 0
+      const count = (tab.blocked.get(tab.site) ?? 0) - (tab.blockedBefore.get(tab.site) ?? 0)
+      tab.blocked = new Map([[tab.site, count]])
+      tab.blockedBefore = new Map()
       this.o.blocker.pageStarted(wc)
       this.o.onTabReset(tab.id)
       this.applyRememberedZoom(tab)
@@ -650,7 +671,7 @@ export class TabManager {
       tab.playing = false
     })
     wc.on('did-start-navigation', (e) => {
-      if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = tab.blocked
+      if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = new Map(tab.blocked)
     })
     wc.on('will-navigate', (e, url) => {
       if (isLoadable(url)) return

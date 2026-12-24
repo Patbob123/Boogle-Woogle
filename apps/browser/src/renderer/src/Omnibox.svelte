@@ -3,7 +3,7 @@ import type { Suggestion } from '@boogle/protocol'
 import { describeUrl } from './display'
 import { ui } from './ui.svelte'
 
-let { url, loading, blocked }: { url: string; loading: boolean; blocked: number } = $props()
+let { url, loading, blocked }: { url: string; loading: boolean; blocked: number | null } = $props()
 
 let editing = $state(false)
 let draft = $state('')
@@ -118,7 +118,7 @@ function submit(e: SubmitEvent) {
     }}
   >
     {#if shown.kind === 'secure'}
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Secure"><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z" fill="currentColor" /></svg>
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Secure"><title>The connection is encrypted</title><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z" fill="currentColor" /></svg>
     {:else if shown.kind === 'insecure'}
       Not secure
     {:else}
@@ -150,7 +150,9 @@ function submit(e: SubmitEvent) {
       {/if}
     </button>
   {/if}
-  {#if blocked > 0 && !editing}
+  {#if blocked === null && !editing}
+    <span class="blocked" title="You turned off ad blocking for this site">Ads allowed</span>
+  {:else if blocked && !editing}
     <span class="blocked" title="Ads and trackers blocked on this page">{blocked > 999 ? '999+' : blocked} blocked</span>
   {/if}
   {#if loading}<span class="bar"></span>{/if}

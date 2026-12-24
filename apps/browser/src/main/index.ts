@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import {
-  BookmarkOpen,
+  BookmarkAction,
   Channel,
   DownloadAction,
   ExtensionClick,
@@ -18,6 +18,7 @@ import {
 } from '@boogle/protocol'
 import {
   app,
+  dialog,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
@@ -31,6 +32,7 @@ import { DownloadManager } from './downloads/download-manager'
 import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
+import { type Launch, parseLaunch } from './launch'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
 import { buildEngine } from './net/adblock-build'
 import { BlockStats } from './net/block-stats'
@@ -49,7 +51,21 @@ import { BrowserWindowController } from './window'
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 registerInternalScheme()
 
+// AppImage launchers add this when the system can't sandbox. Browsing without a sandbox isn't safe.
+if (app.isPackaged && app.commandLine.hasSwitch('no-sandbox')) {
+  dialog.showErrorBox(
+    'Boogle Woogle needs a sandbox',
+    'It will not run with --no-sandbox. If you did not ask for that, turn on unprivileged user namespaces on this system.',
+  )
+  app.exit(1)
+}
+
+// `pnpm dev` gets a profile of its own, so it can run next to the installed boogle.
+if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL)
+  app.setPath('userData', join(app.getPath('appData'), 'boogle-dev'))
+
 const windows = new Set<BrowserWindowController>()
+let lastFocused: BrowserWindowController | undefined
 let downloads: DownloadManager
 let profile: Profile
 let saved: SessionStore
@@ -67,8 +83,8 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
 
 /** Everything a session needs before tabs may use it, private ones included. */
 function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
-  // Look like stock Chrome so sites that reject "embedded browsers" don't.
-  ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
+  // The user agent stays Electron's own, which names boogle and Electron. Don't disguise it as stock
+  // Chrome: Google refused a sign-in from that, and accepted one from an Electron that said so.
   downloads.attach(ses)
   attachPermissions(
     ses,
@@ -92,9 +108,9 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
     sessionProfile.adblock,
     () => profile.settings.get().blockAds,
   )
-  pageBlocker.attach(ses, (wc) => {
+  pageBlocker.attach(ses, (wc, page) => {
     sessionProfile.blocked.add()
-    for (const w of windows) w.tabs.countBlocked(wc)
+    for (const w of windows) w.tabs.countBlocked(wc, page)
   })
   return pageBlocker
 }
@@ -139,6 +155,7 @@ function openWindow(
       },
       onClosed: (closed) => {
         windows.delete(closed)
+        if (lastFocused === closed) lastFocused = undefined
         if (partition) {
           const ses = session.fromPartition(partition)
           void ses.clearStorageData()
@@ -152,6 +169,9 @@ function openWindow(
     opts.url,
   )
   windows.add(w)
+  w.win.on('focus', () => {
+    lastFocused = w
+  })
   return w
 }
 
@@ -264,8 +284,8 @@ handle(Channel.navAction, NavAction, (w, a) => w.tabs.nav(a, NEWTAB_URL))
 handle(Channel.findAction, FindAction, (w, a) => w.find(a))
 handle(Channel.historyGo, HistoryGo, (w, go) => w.tabs.goToHistory(go.index))
 handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
-handle(Channel.bookmarkToggle, z.undefined(), (w) => w.toggleBookmark())
-handle(Channel.bookmarkOpen, BookmarkOpen, (w, req) => w.openBookmark(req.id))
+handle(Channel.bookmarkPage, z.undefined(), (w) => w.bookmarkPage())
+handle(Channel.bookmarkAction, BookmarkAction, (w, a) => w.bookmarkAction(a))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
 handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
 handle(Channel.extensionClick, ExtensionClick, (w, c) => w.clickExtension(c))
@@ -294,9 +314,29 @@ ipcMain.handle(Channel.suggest, (event, payload: unknown) => {
 
 // One boogle per profile: two would overwrite each other's session. A second launch opens a window.
 if (!app.requestSingleInstanceLock()) app.exit()
-app.on('second-instance', () => {
-  if (app.isReady() && profile) openWindow()
+// A link from another program goes to the window that was used last.
+let started = false
+const waiting: Launch[] = []
+app.on('second-instance', (_e, argv) => {
+  const launch = parseLaunch(argv)
+  if (started) open(launch)
+  else waiting.push(launch)
 })
+
+function open(launch: Launch): void {
+  const target = launch.private
+    ? undefined
+    : (normalWindows().find((w) => w === lastFocused) ?? normalWindows().at(-1))
+  const [first, ...rest] = launch.urls
+  if (!target || !first) {
+    const w = openWindow({ private: launch.private, url: first })
+    for (const url of rest) w.tabs.create(url, { activate: false })
+    return
+  }
+  for (const url of launch.urls) target.tabs.create(url)
+  if (target.win.isMinimized()) target.win.restore()
+  target.win.focus()
+}
 
 app.whenReady().then(async () => {
   lists = new Adblock(join(app.getPath('userData'), 'adblock.bin'), buildEngine)
@@ -328,7 +368,12 @@ app.whenReady().then(async () => {
   )
   const last = profile.settings.get().restoreSession ? saved.load() : []
   if (last.length) for (const w of last) openWindow({ restore: w })
-  else openWindow()
+  const launch = parseLaunch(process.argv)
+  // Links from the command line join the restored tabs; without any, there is just the one window.
+  if (!last.length) openWindow({ url: launch.private ? undefined : launch.urls.shift() })
+  if (launch.private || launch.urls.length) open(launch)
+  started = true
+  for (const l of waiting.splice(0)) open(l)
   // Without lists nothing is blocked, so get them now; an update can wait until startup is over.
   if (lists.ready) setTimeout(() => void lists.refresh(), 15_000)
   else void lists.refresh()

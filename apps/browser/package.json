@@ -1,35 +1,41 @@
 {
   "name": "boogle",
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "A desktop browser you can share with friends",
+  "author": "Boogle Woogle",
+  "desktopName": "boogle.desktop",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && electron-builder --linux AppImage --publish never",
     "start": "electron-vite preview",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run --passWithNoTests",
     "test:e2e": "electron-vite build && playwright test",
-    "perf": "electron-vite build && node perf/budget.ts"
+    "perf": "electron-vite build && node perf/budget.ts",
+    "bundle": "electron-vite build",
+    "test:packaged": "BOOGLE_BIN=release/linux-unpacked/boogle playwright test --grep-invert @relaunch"
   },
   "devDependencies": {
+    "@boogle/protocol": "workspace:*",
     "@mozilla/readability": "^0.6.0",
     "@playwright/test": "^1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "svelte": "^5.61.0",
     "svelte-check": "^4.8.0",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "zod": "^4.6.7"
   },
   "dependencies": {
-    "@boogle/protocol": "workspace:*",
     "@ghostery/adblocker": "^2.20.3",
     "electron-chrome-extensions": "4.10.0",
-    "fflate": "^0.8.4",
-    "zod": "^4.6.7"
+    "fflate": "^0.8.4"
   }
 }

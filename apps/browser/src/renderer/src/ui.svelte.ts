@@ -3,7 +3,15 @@
  * `editing` and `finding`: the cursor is in the address bar or the find bar.
  */
 export const ui = $state<{
-  popover: 'downloads' | 'tabmenu' | 'history' | 'reload' | 'suggest' | 'siteinfo' | null
+  popover:
+    | 'downloads'
+    | 'tabmenu'
+    | 'history'
+    | 'reload'
+    | 'suggest'
+    | 'siteinfo'
+    | 'bookmark'
+    | null
   editing: boolean
   finding: boolean
 }>({

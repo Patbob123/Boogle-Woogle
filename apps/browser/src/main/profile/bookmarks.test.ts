@@ -32,12 +32,51 @@ describe('bookmarks', () => {
     expect(b.children(folder?.id ?? -1).map((x) => x.title)).toEqual(['Linux', 'Example'])
   })
 
-  it('toggles by URL', () => {
+  it('finds the newest bookmark of a page', () => {
     const b = new BookmarkStore(openDb(':memory:'))
-    b.toggle('https://a.test/', 'A')
-    expect(b.has('https://a.test/')).toBe(true)
-    b.toggle('https://a.test/', 'A')
-    expect(b.has('https://a.test/')).toBe(false)
+    b.add('old', 'https://a.test/')
+    b.add('new', 'https://a.test/')
+    expect(b.find('https://a.test/')?.title).toBe('new')
+    expect(b.find('https://b.test/')).toBeUndefined()
+  })
+
+  it('keeps the order things are put in', () => {
+    const b = new BookmarkStore(openDb(':memory:'))
+    const [x, y, z] = ['x', 'y', 'z'].map((t) => b.add(t, `https://${t}.test/`)) as [
+      number,
+      number,
+      number,
+    ]
+    const bar = () =>
+      b
+        .children(null)
+        .map((n) => n.title)
+        .join('')
+    b.place(z, x)
+    expect(bar()).toBe('zxy')
+    b.place(z, null)
+    expect(bar()).toBe('xyz')
+    const f = b.add('F', null)
+    b.update(x, { title: 'x', parent: f })
+    expect(bar()).toBe('yzF')
+    b.place(x, z)
+    expect(bar()).toBe('yxzF')
+    b.add('new', 'https://new.test/')
+    expect(bar()).toBe('yxzFnew')
+    expect(b.get(y)?.parent).toBeNull()
+  })
+
+  it('lists folders, without one and everything in it', () => {
+    const b = new BookmarkStore(openDb(':memory:'))
+    const outer = b.add('outer', null)
+    b.add('inner', null, outer)
+    b.add('other', null)
+    expect(b.folders().map((f) => [f.title, f.depth])).toEqual([
+      ['outer', 0],
+      ['inner', 1],
+      ['other', 0],
+    ])
+    expect(b.folders(outer).map((f) => f.title)).toEqual(['other'])
   })
 
   it('removing a folder removes what is in it', () => {

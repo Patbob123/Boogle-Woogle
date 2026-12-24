@@ -1,0 +1,42 @@
+# Builds from this checkout: cd here and run `makepkg -si`.
+pkgname=boogle
+pkgver=0.1.0.r21.g01f15b6
+pkgrel=1
+pkgdesc='Boogle Woogle, a desktop web browser you can share with friends'
+arch=('x86_64')
+license=('custom')
+depends=('alsa-lib' 'at-spi2-core' 'cairo' 'dbus' 'expat' 'gcc-libs' 'glib2' 'glibc' 'gtk3'
+  'hicolor-icon-theme' 'libcups' 'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext'
+  'libxfixes' 'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'pango' 'systemd-libs' 'xdg-utils')
+# Also needs pnpm; not listed, because it often comes from npm or corepack instead of pacman.
+makedepends=('git' 'nodejs')
+# Electron comes stripped, and stripping it again is slow.
+options=('!strip' '!debug')
+
+_app="$startdir/../.."
+
+pkgver() {
+  cd "$_app"
+  printf '%s.r%s.g%s' "$(node -p 'require("./package.json").version')" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$_app"
+  pnpm install --frozen-lockfile
+  pnpm run bundle
+  pnpm exec electron-builder --linux dir --publish never
+}
+
+package() {
+  cd "$_app"
+  install -d "$pkgdir/opt" "$pkgdir/usr/bin"
+  cp -r release/linux-unpacked "$pkgdir/opt/boogle"
+  chmod -R u=rwX,go=rX "$pkgdir/opt/boogle"
+  # Only used where the kernel doesn't allow unprivileged user namespaces.
+  chmod 4755 "$pkgdir/opt/boogle/chrome-sandbox"
+  ln -s /opt/boogle/boogle "$pkgdir/usr/bin/boogle"
+  install -Dm644 packaging/boogle.desktop "$pkgdir/usr/share/applications/boogle.desktop"
+  install -Dm644 packaging/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/boogle.svg"
+  install -Dm644 packaging/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/boogle.png"
+}

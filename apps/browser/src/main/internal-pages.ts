@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { PageAction } from '@boogle/protocol'
 import { dialog, protocol, type Session } from 'electron'
+import { defaultBrowser, makeDefaultBrowser } from './default-browser'
 import { errorPageHtml, parseErrorUrl } from './error-page'
 import type { ExtensionHost } from './extensions/host'
 import { newTabCsp, newTabHtml } from './pages/newtab'
@@ -63,6 +64,16 @@ async function run(
       profile.settings.update(patch)
       break
     }
+    case 'browser.default':
+      try {
+        await makeDefaultBrowser()
+      } catch {
+        dialog.showErrorBox(
+          'Could not change the default browser',
+          'Choose Boogle Woogle in the system settings, under default applications.',
+        )
+      }
+      break
     case 'history.delete':
       profile.history.delete(a.url)
       profile.favicons.forget(a.url)
@@ -141,7 +152,16 @@ export function handleInternalScheme(
     switch (url.host) {
       case 'newtab': {
         const { searchEngine: engine, windowOpacity } = profile.settings.get()
-        const top = ses === data ? profile.history.frequent() : []
+        // Favourites first: the links on the bookmarks bar, then the pages visited most.
+        const links = new Map<string, { url: string; title: string }>()
+        if (ses === data) {
+          for (const { url, title } of [
+            ...profile.bookmarks.children(null),
+            ...profile.history.frequent(),
+          ])
+            if (url && links.size < 8 && !links.has(url)) links.set(url, { url, title })
+        }
+        const top = [...links.values()]
         return page(
           newTabHtml(engine, top, profile.blocked.counts(), windowOpacity),
           newTabCsp(engine),
@@ -158,7 +178,7 @@ export function handleInternalScheme(
       case 'extensions':
         return page(extensionsHtml(token, extensions.list()), PAGE_CSP)
       case 'settings':
-        return page(settingsHtml(token, profile.settings.get()), PAGE_CSP)
+        return page(settingsHtml(token, profile.settings.get(), await defaultBrowser()), PAGE_CSP)
       case 'reader': {
         const article = articles.get(request.url)
         if (article) return page(readerHtml(article), readerCsp)

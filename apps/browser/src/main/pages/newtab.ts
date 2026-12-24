@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { SearchEngineId } from '@boogle/protocol'
 import type { BlockCounts } from '../net/block-stats'
-import type { HistoryRow } from '../profile/history'
 import { SEARCH_ENGINES } from '../url'
 import { esc } from './render'
 
@@ -97,7 +96,7 @@ const STYLE = `
 
 export function newTabHtml(
   engine: SearchEngineId,
-  top: HistoryRow[],
+  top: { url: string; title: string }[],
   blocked: BlockCounts,
   /** How solid the window is, in percent. The sky lets the same amount through. */
   opacity: number,

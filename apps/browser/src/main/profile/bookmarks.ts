@@ -58,13 +58,15 @@ export class BookmarkStore {
 
   all(): Bookmark[] {
     return this.db
-      .prepare('SELECT id, parent, title, url FROM bookmarks ORDER BY id')
+      .prepare('SELECT id, parent, title, url FROM bookmarks ORDER BY position, id')
       .all() as unknown as Bookmark[]
   }
 
   children(parent: number | null): Bookmark[] {
     return this.db
-      .prepare('SELECT id, parent, title, url FROM bookmarks WHERE parent IS ? ORDER BY id')
+      .prepare(
+        'SELECT id, parent, title, url FROM bookmarks WHERE parent IS ? ORDER BY position, id',
+      )
       .all(parent) as unknown as Bookmark[]
   }
 
@@ -72,6 +74,25 @@ export class BookmarkStore {
     return this.db.prepare('SELECT id, parent, title, url FROM bookmarks WHERE id = ?').get(id) as
       | Bookmark
       | undefined
+  }
+
+  /** The newest bookmark of a page. */
+  find(url: string): Bookmark | undefined {
+    return this.db
+      .prepare(
+        'SELECT id, parent, title, url FROM bookmarks WHERE url = ? ORDER BY id DESC LIMIT 1',
+      )
+      .get(url) as Bookmark | undefined
+  }
+
+  /** Every folder in tree order, except one and what is in it. */
+  folders(except?: number): { id: number; title: string; depth: number }[] {
+    const all = this.all().filter((b) => b.url === null && b.id !== except)
+    const walk = (parent: number | null, depth: number): ReturnType<BookmarkStore['folders']> =>
+      all
+        .filter((b) => b.parent === parent)
+        .flatMap((b) => [{ id: b.id, title: b.title, depth }, ...walk(b.id, depth + 1)])
+    return walk(null, 0)
   }
 
   has(url: string): boolean {
@@ -93,12 +114,18 @@ export class BookmarkStore {
     return id
   }
 
-  /** The star button: bookmark the page, or remove every bookmark of it. */
-  toggle(url: string, title: string): void {
-    if (this.has(url)) {
-      this.db.prepare('DELETE FROM bookmarks WHERE url = ?').run(url)
-      this.onChange()
-    } else this.add(title || url, url)
+  /** Put it on the bar, in front of another item there or at the end. */
+  place(id: number, before: number | null): void {
+    if (!this.get(id) || id === before) return
+    const order = this.children(null)
+      .map((b) => b.id)
+      .filter((x) => x !== id)
+    const at = before === null ? -1 : order.indexOf(before)
+    order.splice(at < 0 ? order.length : at, 0, id)
+    this.db.prepare('UPDATE bookmarks SET parent = NULL WHERE id = ?').run(id)
+    const put = this.db.prepare('UPDATE bookmarks SET position = ? WHERE id = ?')
+    for (const [i, x] of order.entries()) put.run(i, x)
+    this.onChange()
   }
 
   update(id: number, patch: { title: string; url?: string; parent: number | null }): void {
@@ -120,6 +147,13 @@ export class BookmarkStore {
     this.db
       .prepare('UPDATE bookmarks SET title = ?, url = ?, parent = ? WHERE id = ?')
       .run(patch.title, url, patch.parent, id)
+    // In a new place it goes to the end.
+    if (patch.parent !== node.parent)
+      this.db
+        .prepare(
+          'UPDATE bookmarks SET position = (SELECT MAX(position) + 1 FROM bookmarks) WHERE id = ?',
+        )
+        .run(id)
     this.onChange()
   }
 
@@ -153,7 +187,10 @@ export class BookmarkStore {
 
   private insert(title: string, url: string | null, parent: number | null): number {
     const r = this.db
-      .prepare('INSERT INTO bookmarks (title, url, parent) VALUES (?, ?, ?)')
+      .prepare(
+        `INSERT INTO bookmarks (title, url, parent, position)
+         VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM bookmarks))`,
+      )
       .run(title, url, parent)
     return Number(r.lastInsertRowid)
   }

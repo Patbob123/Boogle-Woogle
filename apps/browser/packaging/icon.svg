@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<title>Boogle Woogle</title>
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#150d24"/><stop offset=".6" stop-color="#3a1f55"/><stop offset="1" stop-color="#8a3d7e"/></linearGradient>
+<linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc86b"/><stop offset=".75" stop-color="#ff6ec7"/></linearGradient>
+<clipPath id="card"><rect x="24" y="24" width="464" height="464" rx="112"/></clipPath>
+<mask id="slits"><rect width="512" height="512" fill="#fff"/><path d="M96 262h320v10H96zM96 298h320v15H96zM96 338h320v20H96z" fill="#000"/></mask>
+</defs>
+<g clip-path="url(#card)">
+<rect width="512" height="512" fill="url(#sky)"/>
+<circle cx="256" cy="244" r="136" fill="url(#sun)" mask="url(#slits)"/>
+<path fill="#4a2768" d="M0 384C90 330 170 336 256 372S420 400 512 340V512H0Z"/>
+<path fill="#1f1233" d="M0 436C120 396 210 440 320 430S450 400 512 412V512H0Z"/>
+</g>
+</svg>

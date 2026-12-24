@@ -5,8 +5,7 @@ import { defineConfig } from 'electron-vite'
 export default defineConfig({
   main: {
     build: {
-      // @boogle/protocol ships TypeScript source, so bundle it (and zod) instead of requiring it at runtime.
-      externalizeDeps: { exclude: ['@boogle/protocol', 'zod'] },
+      // Only `dependencies` stay outside the bundle. @boogle/protocol is TypeScript source, so it is a dev one.
       rollupOptions: { input: { index: resolve('src/main/index.ts') } },
     },
   },

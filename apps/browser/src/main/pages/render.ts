@@ -1,4 +1,5 @@
 import type { Settings } from '@boogle/protocol'
+import type { DefaultBrowserState } from '../default-browser'
 import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
 import { SEARCH_ENGINES } from '../url'
@@ -105,7 +106,7 @@ export function bookmarksHtml(token: string, all: Bookmark[]): string {
       const label =
         node.url === null
           ? `<a><span>📁 ${esc(node.title)}</span></a>`
-          : `<a href="${esc(node.url)}"><span>${esc(node.title)}</span><span class="muted">${esc(node.url)}</span></a>`
+          : `<a href="${esc(node.url)}"><span>${esc(node.title || node.url)}</span><span class="muted">${esc(node.url)}</span></a>`
       const url =
         node.url === null ? '' : `<input type="url" name="url" value="${esc(node.url)}" required>`
       return `<div class="row bm" style="margin-left:${depth * 22}px">${label}
@@ -114,7 +115,7 @@ export function bookmarksHtml(token: string, all: Bookmark[]): string {
           token,
           'bookmarks.update',
           `${hidden('id', node.id)}
-          <input type="text" name="title" value="${esc(node.title)}" required>${url}${picker(node.parent)}
+          <input type="text" name="title" value="${esc(node.title)}"${node.url === null ? ' required' : ' placeholder="No name, just the icon"'}>${url}${picker(node.parent)}
           <button>Save</button>`,
         )}</details></div>`
     })
@@ -197,7 +198,11 @@ export function extensionsHtml(
   )
 }
 
-export function settingsHtml(token: string, s: Settings): string {
+export function settingsHtml(
+  token: string,
+  s: Settings,
+  isDefault: DefaultBrowserState = 'unavailable',
+): string {
   const options = Object.entries(SEARCH_ENGINES)
     .map(
       ([id, e]) =>
@@ -256,6 +261,17 @@ export function settingsHtml(token: string, s: Settings): string {
       <label class="field"><span>Colours</span><select name="theme">${theme}</select></label>
       <label class="field"><span>See-through window</span><select name="windowOpacity">${opacity}</select></label>
       <p><button>Save</button></p>`,
-    )}`,
+    )}<h2>Default browser</h2>${
+      {
+        yes: '<p>Links from other programs open in Boogle Woogle.</p>',
+        no: form(
+          token,
+          'browser.default',
+          '<div class="field"><span>Open links from other programs in Boogle Woogle</span><button>Make default</button></div>',
+        ),
+        unavailable:
+          '<p class="muted">Install the Boogle Woogle package to make it your default browser.</p>',
+      }[isDefault]
+    }`,
   )
 }

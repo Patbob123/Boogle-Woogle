@@ -162,12 +162,17 @@ export class PageBlocker {
     private readonly enabled: () => boolean,
   ) {}
 
+  /** Did the user turn blocking off for this site? */
+  isLetThrough(pageUrl: string): boolean {
+    return this.enabled() && !this.sites.isOn(pageUrl)
+  }
+
   isOn(pageUrl: string): boolean {
     return this.enabled() && this.sites.isOn(pageUrl)
   }
 
   /** Filter the session's requests. `onBlocked` gets the page a blocked request came from. */
-  attach(ses: Session, onBlocked: (wc: WebContents) => void): void {
+  attach(ses: Session, onBlocked: (wc: WebContents, page: string) => void): void {
     ses.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (d, callback) => {
@@ -184,7 +189,7 @@ export class PageBlocker {
         if (!originOf(page) || !this.isOn(page)) return callback({})
         const v = this.lists.check(d.url, d.resourceType, initiator ?? page)
         if (!v.block) return callback({})
-        if (wc) onBlocked(wc)
+        if (wc) onBlocked(wc, page)
         callback(v.redirect ? { redirectURL: v.redirect } : { cancel: true })
       },
     )

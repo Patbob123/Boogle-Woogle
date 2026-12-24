@@ -1,0 +1,31 @@
+appId: boogle
+productName: boogle
+electronLanguages: [en-US]
+directories:
+  output: release
+  buildResources: packaging
+files:
+  - out
+  - package.json
+  # Source maps, types and docs of dependencies.
+  - "!**/*.{map,ts,mts,cts,md}"
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  onlyLoadAppFromAsar: true
+toolsets:
+  # Its runtime is static; the old one needs FUSE 2, which Arch no longer installs.
+  appimage: 1.0.3
+linux:
+  icon: packaging/icon.png
+  category: Network
+  executableName: boogle
+  syncDesktopName: true
+  executableArgs: []
+  desktop:
+    entry:
+      Name: Boogle Woogle
+      GenericName: Web Browser
+      MimeType: x-scheme-handler/http;x-scheme-handler/https;
+appImage:
+  artifactName: boogle-${version}-${arch}.AppImage

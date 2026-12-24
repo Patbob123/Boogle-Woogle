@@ -19,8 +19,9 @@ export const Channel = {
   layout: 'window:layout',
   appMenu: 'ui:app-menu',
   bookmarksState: 'bookmarks:state',
-  bookmarkToggle: 'bookmarks:toggle',
-  bookmarkOpen: 'bookmarks:open',
+  bookmarkPage: 'bookmarks:page',
+  bookmarkAction: 'bookmarks:action',
+  bookmarkEdit: 'bookmarks:edit',
   suggest: 'omnibox:suggest',
   permissionPrompt: 'permission:prompt',
   permissionAnswer: 'permission:answer',
@@ -65,8 +66,8 @@ export const TabInfo = z.object({
   pinned: z.boolean(),
   /** Page zoom in percent (100 = normal). */
   zoom: z.number().int(),
-  /** Ads and trackers blocked since the page was opened. */
-  blocked: z.number().int(),
+  /** Ads and trackers blocked since the page was opened; null when the user lets this site through. */
+  blocked: z.number().int().nullable(),
   /** Not loaded: put to sleep, or restored and not shown yet. */
   asleep: z.boolean(),
   /** Reader mode: not for this page, on offer, or showing. */
@@ -166,12 +167,58 @@ export type HistoryGo = z.infer<typeof HistoryGo>
 
 export const BookmarksBar = z.object({
   visible: z.boolean(),
-  items: z.array(z.object({ id: z.number().int(), title: z.string(), folder: z.boolean() })),
+  items: z.array(
+    z.object({
+      id: z.number().int(),
+      title: z.string(),
+      /** null for a folder. */
+      url: z.string().nullable(),
+      /** The site's icon as a data: URL, once it has been visited. */
+      icon: z.string().nullable(),
+    }),
+  ),
 })
 export type BookmarksBar = z.infer<typeof BookmarksBar>
 
-export const BookmarkOpen = z.object({ id: z.number().int() })
-export type BookmarkOpen = z.infer<typeof BookmarkOpen>
+const bookmarkId = z.number().int()
+/** null means the bookmarks bar itself. */
+const bookmarkFolder = bookmarkId.nullable()
+
+export const BookmarkAction = z.discriminatedUnion('type', [
+  /** A folder opens as a menu. */
+  z.object({ type: z.literal('open'), id: bookmarkId, newTab: z.boolean() }),
+  /** The right-click menu. */
+  z.object({ type: z.literal('menu'), id: bookmarkId }),
+  /** A menu of the bar's items from this one on, which didn't fit. */
+  z.object({ type: z.literal('more'), from: z.number().int().min(0) }),
+  z.object({
+    type: z.literal('save'),
+    id: bookmarkId,
+    /** A link may do without one, and is just its icon then. */
+    title: z.string().trim().max(1000),
+    parent: bookmarkFolder,
+  }),
+  z.object({ type: z.literal('remove'), id: bookmarkId }),
+  /** Put it on the bar in front of another item, or at the end. */
+  z.object({ type: z.literal('place'), id: bookmarkId, before: bookmarkId.nullable() }),
+  z.object({ type: z.literal('file'), id: bookmarkId, folder: bookmarkId }),
+  /** Done editing: the keyboard goes back to the page. */
+  z.object({ type: z.literal('leave') }),
+])
+export type BookmarkAction = z.infer<typeof BookmarkAction>
+
+/** Opens the little editor under the star. */
+export const BookmarkEdit = z.object({
+  id: bookmarkId,
+  title: z.string(),
+  parent: bookmarkFolder,
+  /** It was only just added. */
+  added: z.boolean(),
+  folder: z.boolean(),
+  /** Where it can go. */
+  folders: z.array(z.object({ id: bookmarkFolder, label: z.string() })),
+})
+export type BookmarkEdit = z.infer<typeof BookmarkEdit>
 
 export const SuggestRequest = z.object({
   text: z.string().max(2048),
@@ -266,8 +313,10 @@ export interface BoogleApi {
   setSiteAdblock(req: SiteAdblock): void
   suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
-  toggleBookmark(): void
-  openBookmark(req: BookmarkOpen): void
+  /** The star: bookmark the page if it isn't yet, and open the editor. */
+  bookmarkPage(): void
+  bookmarkAction(action: BookmarkAction): void
+  onBookmarkEdit(cb: (edit: BookmarkEdit) => void): () => void
   onExtensionButtons(cb: (buttons: ExtensionButton[]) => void): () => void
   clickExtension(click: ExtensionClick): void
   /** Install the extension whose Web Store page is open. */

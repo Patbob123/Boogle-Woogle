@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -8,9 +9,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { FiltersEngine } from '@ghostery/adblocker'
 import {
   type ElectronApplication,
@@ -30,20 +32,36 @@ async function chromeUi(app: ElectronApplication): Promise<Page> {
 }
 
 /** Every test gets its own home, so none of them touches the real boogle profile. */
-function launch(home: string): Promise<ElectronApplication> {
+function launch(home: string, args: string[] = []): Promise<ElectronApplication> {
   // Fresh filter lists of our own, so tests never download the real ones.
   const dir = join(home, '.config', 'boogle')
   if (!existsSync(join(dir, 'adblock.bin'))) {
     mkdirSync(dir, { recursive: true })
-    const engine = FiltersEngine.parse('/ads.js$script\n###promo\n##.sponsored-box')
+    const engine = FiltersEngine.parse('/ads.js$script\n/track$ping\n###promo\n##.sponsored-box')
     writeFileSync(join(dir, 'adblock.bin'), engine.serialize())
   }
+  // `pnpm test:packaged` runs the same tests on the packaged browser.
+  const bin = process.env.BOOGLE_BIN
   return electron.launch({
-    args: ['.'],
+    ...(bin ? { executablePath: resolve(bin), args } : { args: ['.', ...args] }),
     // As in real use; extension service workers don't get their APIs without it.
     chromiumSandbox: true,
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
   })
+}
+
+/**
+ * Under Playwright the process sometimes stays behind after boogle has finished quitting (all its own
+ * shutdown code has run by then). 100 quits without Playwright never did that. Cause unknown.
+ */
+async function quit(app: ElectronApplication): Promise<void> {
+  const proc = app.process()
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+  const gone = new Promise((r) => proc.once('exit', r))
+  const stuck = setTimeout(() => proc.kill('SIGKILL'), 3000)
+  void app.close().catch(() => {})
+  await gone
+  clearTimeout(stuck)
 }
 
 test('window opens, tabs open and close from the chrome UI', async () => {
@@ -70,7 +88,7 @@ test('window opens, tabs open and close from the chrome UI', async () => {
     await expect(ui.getByRole('menu')).toBeVisible()
     for (const bar of ['.top', '.toolbar']) expect(await region(bar)).toBe('no-drag')
   } finally {
-    await app.close()
+    await quit(app)
     rmSync(home, { recursive: true, force: true })
   }
 })
@@ -115,7 +133,7 @@ test('new tab page loads and downloads are saved and listed', async () => {
     await ui.getByLabel('Downloads').click()
     await expect(ui.getByRole('button', { name: 'Folder' })).toBeVisible()
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -154,13 +172,13 @@ test('a new tab puts the cursor in the address bar, and opening a page moves it 
     await address.press('Enter')
     await expect.poll(() => keyboardIn(app)).toBe(site)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test('tabs show icons, also before a restored tab has loaded; holding reload offers a hard one', async () => {
+test('tabs show icons, also before a restored tab has loaded; holding reload offers a hard one @relaunch', async () => {
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
   const caching: (string | undefined)[] = []
   const server = createServer((req, res) => {
@@ -198,14 +216,54 @@ test('tabs show icons, also before a restored tab has loaded; holding reload off
     await ui.getByLabel('New tab').click()
     await expect(ui.getByRole('tab')).toHaveCount(2)
     await ui.waitForTimeout(600)
-    await app.close()
+    await quit(app)
     const loads = caching.length
     app = await launch(home)
     const again = await chromeUi(app)
     await expect(again.locator('.tab.asleep img')).toHaveAttribute('src', /^data:image\/svg/)
     expect(caching.length).toBe(loads)
   } finally {
-    await app.close()
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a slow tab icon survives the page changing its address, but not a new page', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const svg = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg" id="${name}"/>`
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/icon-')) {
+      setTimeout(() => res.end(svg(req.url as string)), 700)
+      return
+    }
+    res.setHeader('content-type', 'text/html')
+    // /moving does what YouTube does: new address, same page, while the icon is still on its way.
+    res.end(
+      req.url === '/moving'
+        ? '<title>moving</title><link rel="icon" href="/icon-a"><script>onload=()=>setTimeout(()=>history.replaceState(0,"","/moved"),300)</script>'
+        : '<title>plain</title><link rel="icon" href="data:,">',
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const icon = ui.getByRole('tab').locator('img')
+    await go(ui, `${site}/moving`)
+    await expect(ui.locator('.display')).toContainText('/moved')
+    await expect(icon).toHaveAttribute('src', /^data:image\/svg/)
+
+    // Leave for another site (by name) before the icon arrives: it isn't that site's.
+    await go(ui, `${site}/moving`)
+    await expect(ui.getByRole('tab')).toContainText('moving')
+    await go(ui, `${site.replace('127.0.0.1', 'localhost')}/plain`)
+    await expect(ui.getByRole('tab')).toContainText('plain')
+    await ui.waitForTimeout(1000)
+    await expect(icon).toHaveCount(0)
+  } finally {
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -294,7 +352,7 @@ test('reader mode, saving a page as PDF, and viewing one', async () => {
       .toBe(true)
     await expect(ui.getByLabel('Downloads')).toHaveCount(0)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -350,7 +408,7 @@ test('a shortcut moves the playing video into its own window and back', async ()
     await shortcut(app, 'P', ['control', 'shift'])
     await expect.poll(floating).toBe(false)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -405,7 +463,7 @@ test('find in page, zoom, error page and a second window', async () => {
       .poll(() => app.windows().filter((w) => w.url().includes('renderer/index.html')).length)
       .toBe(2)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -425,7 +483,7 @@ async function pageAt(app: ElectronApplication, prefix: string): Promise<Page> {
   return app.windows().find((w) => w.url().startsWith(prefix)) as Page
 }
 
-test('history is recorded and removable, settings persist', async () => {
+test('history is recorded and removable, settings persist @relaunch', async () => {
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<title>Remember me</title>hi')
@@ -451,39 +509,116 @@ test('history is recorded and removable, settings persist', async () => {
     await settings.getByRole('button', { name: 'Save' }).click()
     await expect(settings.locator('select[name=searchEngine]')).toHaveValue('brave')
 
-    await app.close()
+    await quit(app)
     app = await launch(home)
     ui = await chromeUi(app)
     await go(ui, 'boogle://settings')
     const again = await pageAt(app, 'boogle://settings')
     await expect(again.locator('select[name=searchEngine]')).toHaveValue('brave')
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test('bookmarks: star, bar, import and remove', async () => {
-  const server = createServer((_req, res) => {
+test('bookmarks: Ctrl+D, editor, bar, menus, order, import', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/icon') return void res.end('<svg xmlns="http://www.w3.org/2000/svg"/>')
     res.writeHead(200, { 'content-type': 'text/html' })
-    res.end('<title>Keep me</title>hi')
+    res.end(`<title>Page ${req.url}</title><link rel="icon" href="/icon">hi`)
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  const port = (server.address() as AddressInfo).port
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
   const file = join(home, 'export.html')
-  writeFileSync(file, '<DL><p><DT><A HREF="https://imported.example/">From Firefox</A></DL>')
+  const many = Array.from({ length: 30 }, (_, i) => `<DT><A HREF="${site}/m${i}">Many ${i}</A>`)
+  writeFileSync(file, `<DL><p>${many.join('')}</DL>`)
   const app = await launch(home)
   try {
     const ui = await chromeUi(app)
-    await go(ui, `http://127.0.0.1:${port}/`)
-    await expect(ui.getByRole('tab').first()).toContainText('Keep me')
-    await ui.getByLabel('Bookmark this page').click()
-    await expect(ui.getByLabel('Remove bookmark')).toBeVisible()
+    // Native menus can't be clicked from here, so keep the last one that opened.
+    await app.evaluate(({ Menu }) => {
+      Menu.prototype.popup = function () {
+        ;(globalThis as unknown as { menu: Electron.Menu }).menu = this
+      }
+    })
+    const menu = () =>
+      app.evaluate(() =>
+        (globalThis as unknown as { menu: Electron.Menu }).menu.items.map((i) => i.label),
+      )
+    const pick = (label: string) =>
+      app.evaluate((_e, l) => {
+        const { items } = (globalThis as unknown as { menu: Electron.Menu }).menu
+        // biome-ignore lint/suspicious/noExplicitAny: Electron types click as a bare Function.
+        ;(items.find((i) => i.label === l) as any).click({}, undefined, undefined)
+      }, label)
+    const bar = ui.locator('.bookmarks .list button')
+    const editor = ui.getByRole('form', { name: 'Bookmark' })
 
-    await shortcut(app, 'B', ['control', 'shift'])
-    await expect(ui.locator('.bookmarks').getByText('Keep me')).toBeVisible()
+    // The bar is there from the start, and Ctrl+D fills it.
+    await expect(ui.getByText('Press Ctrl+D to keep a page here')).toBeVisible()
+    await go(ui, `${site}/a`)
+    await expect(ui.getByRole('tab').first()).toContainText('Page /a')
+    await expect(ui.getByRole('tab').locator('img')).toHaveCount(1)
+    await shortcut(app, 'D', ['control'])
+    await expect(editor).toContainText('Bookmark added')
+    await expect(bar).toHaveText(['Page /a'])
+    await expect(bar.locator('img')).toHaveAttribute('src', /^data:image/)
+    await expect(editor.getByLabel('Name')).toBeFocused()
+    await ui.keyboard.type('First')
+    await ui.keyboard.press('Enter')
+    await expect(editor).toHaveCount(0)
+    await expect(bar).toHaveText(['First'])
+
+    // Without a name only the icon is left.
+    await shortcut(app, 'D', ['control'])
+    await editor.getByLabel('Name').fill('')
+    await ui.keyboard.press('Enter')
+    await expect(bar).toHaveText([''])
+    await expect(bar.locator('img')).toBeVisible()
+    await expect(bar).toHaveAccessibleName(`${site}/a`)
+
+    // Again changes that one instead of removing it; Escape forgets the changes, a click elsewhere doesn't.
+    await shortcut(app, 'D', ['control'])
+    await expect(editor).toContainText('Edit bookmark')
+    await ui.keyboard.type('Nope')
+    await ui.keyboard.press('Escape')
+    await expect(editor).toHaveCount(0)
+    await ui.getByLabel('Edit bookmark').click()
+    await editor.getByLabel('Name').fill('Renamed')
+    await ui.mouse.click(300, 500)
+    await expect(bar).toHaveText(['Renamed'])
+
+    for (const p of ['b', 'c']) {
+      await go(ui, `${site}/${p}`)
+      await expect(ui.getByRole('tab').first()).toContainText(`Page /${p}`)
+      await ui.getByLabel('Bookmark this page').click()
+      await editor.getByRole('button', { name: 'Done' }).click()
+    }
+    await expect(bar).toHaveText(['Renamed', 'Page /b', 'Page /c'])
+
+    // Order, by dragging.
+    await bar.nth(2).dragTo(bar.nth(0))
+    await expect(bar).toHaveText(['Page /c', 'Renamed', 'Page /b'])
+    await bar.nth(0).dragTo(bar.nth(2))
+    await expect(bar).toHaveText(['Renamed', 'Page /b', 'Page /c'])
+
+    // Click, middle click and the right-click menu.
+    await bar.nth(1).click()
+    await expect(ui.locator('.display')).toContainText('/b')
+    await bar.nth(0).click({ button: 'middle' })
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await expect(ui.locator('.display')).toContainText('/b')
+    await bar.nth(2).click({ button: 'right' })
+    await expect.poll(menu).toContain('Remove')
+    await pick('Remove')
+    await expect(bar).toHaveText(['Renamed', 'Page /b'])
+
+    // Favourites are on the new tab page.
+    await ui.getByLabel('New tab').click()
+    const fresh = await pageAt(app, 'boogle://newtab')
+    await expect(fresh.locator('.tile').first()).toHaveText('Renamed')
 
     await app.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
@@ -491,16 +626,55 @@ test('bookmarks: star, bar, import and remove', async () => {
     await go(ui, 'boogle://bookmarks')
     const manager = await pageAt(app, 'boogle://bookmarks')
     await manager.getByRole('button', { name: /Import/ }).click()
-    await expect(manager.getByText('From Firefox')).toBeVisible()
-    await expect(ui.locator('.bookmarks').getByText('Imported')).toBeVisible()
+    await expect(bar).toHaveText(['Renamed', 'Page /b', 'Imported'])
 
-    await manager.getByRole('button', { name: 'Remove' }).first().click()
-    await expect(ui.locator('.bookmarks').getByText('Keep me')).toHaveCount(0)
-    await expect(manager.getByText('Keep me')).toHaveCount(0)
-    await expect(manager.getByText('From Firefox')).toBeVisible()
+    // Into a folder: by dragging, and with the editor.
+    await bar.nth(0).dragTo(bar.nth(2))
+    await expect(bar).toHaveText(['Page /b', 'Imported'])
+    await bar.nth(1).click()
+    await expect.poll(async () => (await menu()).at(-1)).toBe('Renamed')
+    await bar.nth(0).click({ button: 'right' })
+    await expect.poll(menu).toContain('Edit…')
+    await pick('Edit…')
+    await editor.getByLabel('Folder').selectOption({ index: 1 })
+    await editor.getByRole('button', { name: 'Done' }).click()
+    await expect(bar).toHaveText(['Imported'])
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('bookmarks that do not fit on the bar are in a menu', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await app.evaluate(({ app: a, Menu }) => {
+      Menu.prototype.popup = function () {
+        ;(globalThis as unknown as { menu: Electron.Menu }).menu = this
+      }
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+      const db = new DatabaseSync(`${a.getPath('userData')}/boogle.sqlite`)
+      const add = db.prepare('INSERT INTO bookmarks (title, url, position) VALUES (?, ?, ?)')
+      for (let i = 1; i <= 30; i++) add.run(`Bookmark ${i}`, `https://b${i}.example/`, i)
+      db.close()
+    })
+    // Off and on again, which sends the bar.
+    await shortcut(app, 'B', ['control', 'shift'])
+    await expect(ui.locator('.bookmarks')).toHaveCount(0)
+    await shortcut(app, 'B', ['control', 'shift'])
+    await ui.getByLabel('More bookmarks').click()
+    const labels = await app.evaluate(() =>
+      (globalThis as unknown as { menu: Electron.Menu }).menu.items.map((i) => i.label),
+    )
+    const hidden = await ui.locator('.bookmarks .list button[inert]').allInnerTexts()
+    expect(labels.length).toBeGreaterThan(5)
+    expect(labels.at(-1)).toBe('Bookmark 30')
+    expect(labels).toEqual(hidden.map((t) => t.trim()))
+  } finally {
+    await quit(app)
     rmSync(home, { recursive: true, force: true })
   }
 })
@@ -538,14 +712,14 @@ test('omnibox suggests pages from history', async () => {
     await expect(ui.locator('.display')).toContainText('/notes')
     await expect(ui.getByRole('option')).toHaveCount(0)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
 for (const how of ['quit', 'crash'] as const) {
-  test(`tabs come back after a ${how}`, async () => {
+  test(`tabs come back after a ${how} @relaunch`, async () => {
     const server = createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'text/html' })
       res.end(`<title>page ${req.url}</title>hi`)
@@ -569,7 +743,7 @@ for (const how of ['quit', 'crash'] as const) {
         const gone = new Promise((r) => proc.once('exit', r))
         proc.kill('SIGKILL')
         await gone
-      } else await app.close()
+      } else await quit(app)
 
       app = await launch(home)
       ui = await chromeUi(app)
@@ -581,7 +755,7 @@ for (const how of ['quit', 'crash'] as const) {
       await ui.getByRole('tab').first().click()
       await pageAt(app, `http://127.0.0.1:${port}/one`)
     } finally {
-      await app.close()
+      await quit(app)
       server.close()
       rmSync(home, { recursive: true, force: true })
     }
@@ -624,7 +798,7 @@ test('a permission request waits for an answer, is remembered and can be reset',
     await prompt.getByRole('button', { name: 'Allow' }).click()
     await expect(tab).toContainText('got granted')
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -673,13 +847,13 @@ test('private windows share nothing with the profile; cookies can be removed', a
     const cleared = await pageAt(app, 'boogle://history')
     await expect(cleared.getByText('Nothing here yet.')).toBeVisible()
 
-    await app.close()
+    await quit(app)
     app = await launch(home)
     ui = await chromeUi(app)
     await expect.poll(() => uis().length).toBe(1)
     await expect(ui.getByText('Private')).toHaveCount(0)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -725,10 +899,11 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await ui.getByRole('button', { name: 'Turn off here' }).click()
     await expect(ui.getByRole('tab').first()).toContainText('ad ran')
     await expect(ui.getByText('1 blocked')).toHaveCount(0)
+    await expect(ui.getByText('Ads allowed')).toBeVisible()
     await expect(page.getByText('promo')).toBeVisible()
 
     // Remembered after a restart, and reversible.
-    await app.close()
+    await quit(app)
     app = await launch(home)
     ui = await chromeUi(app)
     // The new tab page has the total from before the restart, and its clock may run.
@@ -744,8 +919,16 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await expect(ui.getByText('1 blocked')).toBeVisible()
     page = await pageAt(app, site)
     await expect(page.getByText('promo')).toBeHidden()
+
+    // What a page still sends while the next one opens isn't counted for the next one.
+    await page.evaluate(() => addEventListener('pagehide', () => navigator.sendBeacon('/track')))
+    await go(ui, `http://localhost:${port}/next`)
+    await expect(ui.locator('.display')).toContainText('localhost')
+    await ui.waitForTimeout(600)
+    await expect(ui.locator('.blocked')).toHaveText('1 blocked')
+    expect(asked).not.toContain('/track')
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -824,8 +1007,10 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
     await page.waitForTimeout(300)
     expect(page.url()).toBe(site)
 
+    if (process.env.BOOGLE_BIN) return // See @relaunch in playwright.config.ts.
+
     // Still there after a restart; restored background tabs stay unloaded.
-    await app.close()
+    await quit(app)
     app = await launch(home)
     ui = await chromeUi(app)
     await expect(ui.getByRole('button', { name: 'Test button' })).toBeVisible()
@@ -840,7 +1025,7 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
     await expect(again.getByText('No extensions yet.')).toBeVisible()
     expect(existsSync(join(folder, 'manifest.json'))).toBe(true)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -876,7 +1061,7 @@ test('colours follow the theme file while running, and the settings', async () =
       .poll(() => settings.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches))
       .toBe(true)
   } finally {
-    await app.close()
+    await quit(app)
     rmSync(home, { recursive: true, force: true })
   }
 })
@@ -919,7 +1104,7 @@ test('compact mode hides the bars until they are wanted @alone', async () => {
     await shortcut('C', ['control', 'alt'])
     await ui.waitForTimeout(200)
     expect(await shown()).toBe(true)
-    expect(await stack()).toEqual({ y: 76, top: 'page' })
+    expect(await stack()).toEqual({ y: 106, top: 'page' })
 
     await go(ui, url)
     await expect.poll(stack).toEqual({ y: 8, top: 'page' })
@@ -938,8 +1123,11 @@ test('compact mode hides the bars until they are wanted @alone', async () => {
     await ui.getByRole('tab').first().click()
     await expect(ui.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true')
     // Restacking views makes Chromium report where the desktop's real cursor is; ours is still here.
-    await ui.mouse.move(400, 50)
-    await ui.waitForTimeout(300)
+    // That report can come late, so keep saying so.
+    for (let i = 0; i < 6; i++) {
+      await ui.mouse.move(400 + i, 50)
+      await ui.waitForTimeout(60)
+    }
     expect(await stack()).toEqual({ y: 8, top: 'bars' })
     await ui.mouse.move(400, 300)
     await expect.poll(stack).toEqual({ y: 8, top: 'page' })
@@ -958,10 +1146,10 @@ test('compact mode hides the bars until they are wanted @alone', async () => {
     await expect.poll(stack).toEqual({ y: 8, top: 'page' })
 
     await shortcut('C', ['control', 'alt'])
-    await expect.poll(stack).toEqual({ y: 76, top: 'page' })
+    await expect.poll(stack).toEqual({ y: 106, top: 'page' })
     await expect.poll(shown).toBe(true)
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -1035,7 +1223,7 @@ test('idle background tabs sleep and wake up as they were', async () => {
     await expect(tab(0)).toContainText('page /one')
     await expect(ui.getByLabel('Reload')).toBeVisible()
   } finally {
-    await app.close()
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }
@@ -1093,7 +1281,7 @@ test('Chrome Web Store: add, update, approve an update, remove', async () => {
     )
     expect(ids.sort()).toEqual([DARK_READER, BITWARDEN].sort())
 
-    await app.close()
+    await quit(app)
     age(DARK_READER, () => {})
     age(BITWARDEN, (m) => {
       m.permissions = []
@@ -1113,7 +1301,7 @@ test('Chrome Web Store: add, update, approve an update, remove', async () => {
       )
       .toBe(1)
 
-    await app.close()
+    await quit(app)
     ;({ app, ui } = await start())
     await go(ui, 'boogle://extensions')
     const manage = await pageAt(app, 'boogle://extensions')
@@ -1130,7 +1318,56 @@ test('Chrome Web Store: add, update, approve an update, remove', async () => {
     await expect(manage.getByText('No extensions yet.')).toBeVisible()
     await expect.poll(() => [...copies(BITWARDEN), ...copies(DARK_READER)]).toEqual([])
   } finally {
-    await app.close()
+    await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('links from other programs open in the running browser', async () => {
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<title>page ${req.url}</title>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home, [`${base}/first`])
+  try {
+    const ui = await chromeUi(app)
+    // The link takes the place of the new tab page.
+    await expect(ui.getByRole('tab')).toHaveCount(1)
+    await expect(ui.getByRole('tab', { name: 'page /first' })).toBeVisible()
+
+    /** What the desktop does for a link: start boogle again, which hands over and quits. */
+    const again = async (...args: string[]) => {
+      const bin = process.env.BOOGLE_BIN
+      const program = bin ? resolve(bin) : (createRequire(import.meta.url)('electron') as string)
+      const child = spawn(program, bin ? args : ['.', ...args], {
+        env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
+        stdio: 'ignore',
+      })
+      await new Promise((r) => child.on('exit', r))
+    }
+    const windows = () => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)
+
+    await again(`${base}/second`, 'file:///etc/passwd')
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await expect(ui.getByRole('tab', { name: 'page /second' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(await windows()).toBe(1)
+
+    await again('--private-window')
+    await expect.poll(windows).toBe(2)
+    // A private window never gets links from other programs.
+    await again(`${base}/third`)
+    await expect(ui.getByRole('tab')).toHaveCount(3)
+    await again()
+    await expect.poll(windows).toBe(3)
+  } finally {
+    await quit(app)
+    server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })
