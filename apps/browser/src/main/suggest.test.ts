@@ -16,6 +16,7 @@ const tab = (id: number, url: string, title: string): TabInfo => ({
   pinned: false,
   zoom: 100,
   blocked: 0,
+  asleep: false,
 })
 
 describe('localSuggestions', () => {

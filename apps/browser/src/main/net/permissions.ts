@@ -79,7 +79,13 @@ export function originOf(url: string): string | null {
 type Ask = (wc: WebContents, origin: string, kinds: PermissionKind[]) => Promise<boolean>
 
 /** Put every permission decision of `ses` behind the store and, when undecided, the user. */
-export function attachPermissions(ses: Session, store: PermissionStore, ask: Ask): void {
+export function attachPermissions(
+  ses: Session,
+  store: PermissionStore,
+  ask: Ask,
+  /** The page may use the camera or microphone from now on. */
+  onCapture: (wc: WebContents) => void,
+): void {
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true)
     const media = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
@@ -89,8 +95,12 @@ export function attachPermissions(ses: Session, store: PermissionStore, ask: Ask
     const known = kinds.map((k) => store.get(origin, k))
     if (known.includes(false)) return callback(false)
     const open = kinds.filter((_, i) => known[i] === undefined)
-    if (!open.length) return callback(true)
-    void ask(wc, origin, open).then(callback)
+    const answer = (allow: boolean) => {
+      if (allow && permission === 'media') onCapture(wc)
+      callback(allow)
+    }
+    if (!open.length) return answer(true)
+    void ask(wc, origin, open).then(answer)
   })
 
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {

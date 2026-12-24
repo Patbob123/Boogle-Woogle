@@ -235,16 +235,16 @@ test('history is recorded and removable, settings persist', async () => {
 
     await go(ui, 'boogle://settings')
     const settings = await pageAt(app, 'boogle://settings')
-    await settings.locator('select').selectOption('brave')
+    await settings.locator('select[name=searchEngine]').selectOption('brave')
     await settings.getByRole('button', { name: 'Save' }).click()
-    await expect(settings.locator('select')).toHaveValue('brave')
+    await expect(settings.locator('select[name=searchEngine]')).toHaveValue('brave')
 
     await app.close()
     app = await launch(home)
     ui = await chromeUi(app)
     await go(ui, 'boogle://settings')
     const again = await pageAt(app, 'boogle://settings')
-    await expect(again.locator('select')).toHaveValue('brave')
+    await expect(again.locator('select[name=searchEngine]')).toHaveValue('brave')
   } finally {
     await app.close()
     server.close()
@@ -627,6 +627,80 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
     await again.getByRole('button', { name: 'Remove' }).click()
     await expect(again.getByText('No extensions yet.')).toBeVisible()
     expect(existsSync(join(folder, 'manifest.json'))).toBe(true)
+  } finally {
+    await app.close()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('idle background tabs sleep and wake up as they were', async () => {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>page ${req.url}</title><textarea></textarea><div style="height:5000px"></div>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tab = (n: number) => ui.getByRole('tab').nth(n)
+    const open = (path: string) => app.windows().some((w) => w.url().endsWith(path))
+    await go(ui, `${site}/one`)
+    await expect(tab(0)).toContainText('page /one')
+    await go(ui, `${site}/two`)
+    await expect(tab(0)).toContainText('page /two')
+    // Chromium notes the scroll position a moment later.
+    const state = () =>
+      app.evaluate(({ webContents }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('/two'))
+        const nav = wc?.navigationHistory
+        return nav?.getEntryAtIndex(nav.getActiveIndex()).pageState
+      })
+    const before = await state()
+    await (await pageAt(app, `${site}/two`)).evaluate(() => scrollTo(0, 1200))
+    await expect.poll(state).not.toBe(before)
+    await ui.getByLabel('New tab').click()
+    // Another site, so that it doesn't share a process with the first tab.
+    const other = site.replace('127.0.0.1', 'localhost')
+    await go(ui, `${other}/draft`)
+    await expect(tab(1)).toContainText('page /draft')
+    await (await pageAt(app, `${other}/draft`)).locator('textarea').fill('not sent yet')
+    await ui.getByLabel('New tab').click()
+    await expect(ui.locator('.asleep')).toHaveCount(0)
+
+    const pid = await app.evaluate(({ webContents }) =>
+      webContents
+        .getAllWebContents()
+        .find((w) => w.getURL().endsWith('/two'))
+        ?.getOSProcessId(),
+    )
+    const running = () =>
+      app.evaluate(({ app: a }, p) => a.getAppMetrics().some((m) => m.pid === p), pid)
+    expect(await running()).toBe(true)
+
+    // Two hours later. Switching tabs also looks for idle ones.
+    await app.evaluate(() => {
+      const now = Date.now
+      Date.now = () => now() + 2 * 3_600_000
+    })
+    await ui.getByLabel('New tab').click()
+    await expect(tab(0)).toHaveClass(/asleep/)
+    await expect(tab(0)).toContainText('page /two')
+    expect(open('/two')).toBe(false)
+    await expect.poll(running).toBe(false)
+    // What the user typed is never thrown away.
+    await expect(tab(1)).not.toHaveClass(/asleep/)
+    expect(open('/draft')).toBe(true)
+
+    await tab(0).click()
+    const woken = await pageAt(app, `${site}/two`)
+    await expect(tab(0)).not.toHaveClass(/asleep/)
+    await expect.poll(() => woken.evaluate(() => scrollY)).toBe(1200)
+    await ui.getByLabel('Back').click()
+    await expect(tab(0)).toContainText('page /one')
+    await expect(ui.getByLabel('Reload')).toBeVisible()
   } finally {
     await app.close()
     server.close()

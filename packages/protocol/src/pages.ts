@@ -3,12 +3,17 @@ import { z } from 'zod'
 export const SearchEngineId = z.enum(['duckduckgo', 'google', 'brave', 'startpage', 'bing'])
 export type SearchEngineId = z.infer<typeof SearchEngineId>
 
+/** Minutes a background tab stays awake; 0 is for ever. */
+export const SleepAfter = z.literal([0, 15, 30, 60, 180])
+export type SleepAfter = z.infer<typeof SleepAfter>
+
 export const Settings = z.object({
   searchEngine: SearchEngineId.default('duckduckgo'),
   searchSuggestions: z.boolean().default(true),
   restoreSession: z.boolean().default(true),
   showBookmarksBar: z.boolean().default(false),
   blockAds: z.boolean().default(true),
+  sleepAfter: SleepAfter.default(60),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -37,6 +42,7 @@ export const PageAction = z.discriminatedUnion('action', [
     restoreSession: checkbox,
     showBookmarksBar: checkbox,
     blockAds: checkbox,
+    sleepAfter: z.coerce.number().pipe(SleepAfter),
   }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),
   z.object({ action: z.literal('bookmarks.import') }),

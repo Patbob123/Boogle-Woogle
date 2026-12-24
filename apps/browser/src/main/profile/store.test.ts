@@ -1,3 +1,4 @@
+import { PageAction } from '@boogle/protocol'
 import { describe, expect, it } from 'vitest'
 import { openDb } from './db'
 import { HistoryStore } from './history'
@@ -60,6 +61,14 @@ describe('settings', () => {
     expect(s.get().searchEngine).toBe('duckduckgo')
     s.update({ searchEngine: 'brave' })
     expect(new SettingsStore(db).get().searchEngine).toBe('brave')
+  })
+
+  it('only takes the sleep times on offer', () => {
+    const save = (sleepAfter: string) =>
+      PageAction.safeParse({ action: 'settings.save', searchEngine: 'brave', sleepAfter })
+    expect(save('30').data).toMatchObject({ sleepAfter: 30 })
+    expect(save('0').data).toMatchObject({ sleepAfter: 0 })
+    expect(save('7').success).toBe(false)
   })
 
   it('falls back per key when a stored value is invalid', () => {

@@ -6,7 +6,13 @@ import type {
   TabInfo,
   TabsState,
 } from '@boogle/protocol'
-import { type BaseWindow, type Input, type WebContents, WebContentsView } from 'electron'
+import {
+  type BaseWindow,
+  type Input,
+  type NavigationEntry,
+  type WebContents,
+  WebContentsView,
+} from 'electron'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
 import type { ExtensionHost } from '../extensions/host'
@@ -17,6 +23,7 @@ import type { SavedWindow } from '../profile/session'
 import { isExtensionPage, isInternalPage, isLoadable, isNewTab, isTabUrl, NEWTAB_URL } from '../url'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
+import { hasUnsavedInput, maySleep } from './sleep'
 import { levelToPercent, stepZoom, type ZoomStore, zoomHost } from './zoom'
 
 const BLANK_BG = '#120c1c'
@@ -25,7 +32,7 @@ const MAX_HISTORY = 15
 const COUNT_DELAY = 250
 
 class Tab {
-  readonly view: WebContentsView
+  view: WebContentsView
   title = ''
   favicon: string | null = null
   audible = false
@@ -33,20 +40,67 @@ class Tab {
   blocked = 0
   /** What `blocked` was when the latest navigation started. */
   blockedBefore = 0
-  /** A restored tab's address, until the tab is first shown and actually loads it. */
+  /** The address of a tab that isn't loaded (restored or asleep), until it is shown and loads it. */
   pending: string | null = null
+  /** A sleeping tab's back/forward list, with the scroll positions and form contents. */
+  history: { entries: NavigationEntry[]; index: number } | null = null
+  /** The next page to arrive is one the user already had open, so it isn't a new visit. */
+  waking = false
+  /** Playing sound or video, even if muted. */
+  playing = false
+  /** Allowed to use the camera or microphone. */
+  capturing = false
+  /** When it was last on screen. */
+  shownAt = Date.now()
+  /** Being asked whether it may sleep. */
+  asking = false
   /** The address last asked for, which stands in until the first navigation commits. */
   requested = ''
 
   constructor(
     readonly id: number,
-    partition: string | undefined,
+    private readonly partition: string | undefined,
   ) {
-    this.view = new WebContentsView({
+    this.view = this.newView()
+  }
+
+  private newView(): WebContentsView {
+    const view = new WebContentsView({
       // Untrusted content: sandboxed, isolated, no preload.
-      webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, partition },
+      webPreferences: {
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        partition: this.partition,
+      },
     })
-    this.view.setBackgroundColor(BLANK_BG)
+    view.setBackgroundColor(BLANK_BG)
+    return view
+  }
+
+  /** Let go of the page and its process, keeping what is needed to bring it back. */
+  sleep(): void {
+    const old = this.wc
+    const nav = old.navigationHistory
+    this.title ||= old.getTitle()
+    this.history = { entries: nav.getAllEntries(), index: nav.getActiveIndex() }
+    this.pending = old.getURL()
+    this.audible = false
+    this.playing = false
+    this.view = this.newView()
+    this.wc.audioMuted = old.audioMuted
+    old.close()
+  }
+
+  /** Load the page of a tab that isn't loaded. */
+  wake(): void {
+    if (!this.pending) return
+    this.requested = this.pending
+    this.pending = null
+    this.waking = true
+    if (this.history) void this.wc.navigationHistory.restore(this.history)
+    else void this.wc.loadURL(this.requested)
+    this.history = null
   }
 
   get wc() {
@@ -72,6 +126,7 @@ class Tab {
       pinned: this.pinned,
       zoom: levelToPercent(this.wc.getZoomLevel()),
       blocked: this.blocked,
+      asleep: this.pending !== null,
     }
   }
 }
@@ -96,6 +151,10 @@ export interface TabManagerOptions {
   onFindResult: (result: FindResult) => void
   onCommand: (command: Command, source: 'page' | 'chrome') => void
   onBlankActive: () => void
+  /** Minutes until a background tab goes to sleep; 0 for never. */
+  sleepAfter: () => number
+  /** May this page's site show notifications? */
+  notifies: (url: string) => boolean
   /** A tab navigated to another document, or closed. */
   onTabReset: (id: number) => void
 }
@@ -204,19 +263,59 @@ export class TabManager {
     if (prev) {
       prev.wc.stopFindInPage('clearSelection')
       this.o.win.contentView.removeChildView(prev.view)
+      prev.shownAt = Date.now()
     }
     this.activeId = id
-    if (next.pending) {
-      next.requested = next.pending
-      next.pending = null
-      void next.wc.loadURL(next.requested)
-    }
+    next.wake()
     this.o.win.contentView.addChildView(next.view)
     this.layout()
     this.o.extensions?.selectTab(next.wc)
     if (next.displayUrl) next.wc.focus()
     else this.o.onBlankActive()
     this.notify()
+    this.sleepIdle()
+  }
+
+  /** Put the tabs to sleep that haven't been looked at for a while and aren't doing anything. */
+  sleepIdle(): void {
+    for (const tab of this.tabs) void this.sleepIfIdle(tab)
+  }
+
+  private isIdle(tab: Tab): boolean {
+    const { wc } = tab
+    const url = wc.getURL()
+    return maySleep(
+      {
+        active: tab.id === this.activeId,
+        pinned: tab.pinned,
+        settled: !tab.pending && isLoadable(url) && !wc.isLoading(),
+        playing: tab.audible || (wc.audioMuted && tab.playing),
+        capturing: tab.capturing,
+        notifies: this.o.notifies(url),
+        devtools: wc.isDevToolsOpened(),
+        shownAt: tab.shownAt,
+      },
+      this.o.sleepAfter(),
+      Date.now(),
+    )
+  }
+
+  private async sleepIfIdle(tab: Tab): Promise<void> {
+    if (tab.asking || !this.isIdle(tab)) return
+    tab.asking = true
+    const unsaved = await hasUnsavedInput(tab.wc)
+    tab.asking = false
+    // Asking took a moment: the tab may be closed, or in use again.
+    if (unsaved || !this.tabs.includes(tab) || !this.isIdle(tab)) return
+    this.o.onTabReset(tab.id)
+    tab.sleep()
+    this.wire(tab)
+    this.notify()
+  }
+
+  capturing(wc: WebContents): void {
+    const tab = this.tabs.find((t) => t.view.webContents === wc)
+    if (tab) tab.capturing = true
   }
 
   close(id: number): void {
@@ -422,7 +521,10 @@ export class TabManager {
       changed()
     })
     wc.on('did-navigate', (_e, url, status) => {
-      if (isLoadable(url) && status < 400) this.o.history?.add(url)
+      if (isLoadable(url) && status < 400 && !tab.waking) this.o.history?.add(url)
+      tab.waking = false
+      tab.capturing = false
+      tab.playing = false
       tab.favicon = null
       // Not simply 0: the new page's first requests may already have been counted.
       tab.blocked -= tab.blockedBefore
@@ -449,6 +551,12 @@ export class TabManager {
     wc.on('audio-state-changed', (e) => {
       tab.audible = e.audible
       changed()
+    })
+    wc.on('media-started-playing', () => {
+      tab.playing = true
+    })
+    wc.on('media-paused', () => {
+      tab.playing = false
     })
     wc.on('did-start-navigation', (e) => {
       if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = tab.blocked
@@ -486,7 +594,8 @@ export class TabManager {
       )
     })
     wc.on('render-process-gone', (_e, details) => {
-      if (details.reason === 'clean-exit') return
+      // The second is a page we let go of ourselves when its tab went to sleep.
+      if (details.reason === 'clean-exit' || tab.wc !== wc) return
       void wc.loadURL(
         errorPageUrl({ kind: 'crash', code: 0, desc: details.reason, url: tab.displayUrl }),
       )

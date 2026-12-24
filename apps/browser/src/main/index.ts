@@ -64,13 +64,20 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
   // Look like stock Chrome so sites that reject "embedded browsers" don't.
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|boogle)\/\S+/gi, ''))
   downloads.attach(ses)
-  attachPermissions(ses, sessionProfile.permissions, (wc, origin, kinds) => {
-    for (const w of windows) {
-      const tabId = w.tabs.idOf(wc)
-      if (tabId !== undefined) return w.prompts.ask(tabId, origin, kinds)
-    }
-    return Promise.resolve(false)
-  })
+  attachPermissions(
+    ses,
+    sessionProfile.permissions,
+    (wc, origin, kinds) => {
+      for (const w of windows) {
+        const tabId = w.tabs.idOf(wc)
+        if (tabId !== undefined) return w.prompts.ask(tabId, origin, kinds)
+      }
+      return Promise.resolve(false)
+    },
+    (wc) => {
+      for (const w of windows) w.tabs.capturing(wc)
+    },
+  )
   handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions)
   const pageBlocker = new PageBlocker(
     lists,
@@ -296,6 +303,9 @@ app.whenReady().then(async () => {
   // Without lists nothing is blocked, so get them now; an update can wait until startup is over.
   if (lists.ready) setTimeout(() => void lists.refresh(), 15_000)
   else void lists.refresh()
+  setInterval(() => {
+    for (const w of windows) w.tabs.sleepIdle()
+  }, 60_000)
   setTimeout(() => void extensions.checkForUpdates(), 60_000)
   setInterval(() => void extensions.checkForUpdates(), 6 * 3_600_000)
 })

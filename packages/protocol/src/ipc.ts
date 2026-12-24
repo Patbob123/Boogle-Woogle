@@ -61,6 +61,8 @@ export const TabInfo = z.object({
   zoom: z.number().int(),
   /** Ads and trackers blocked since the page was opened. */
   blocked: z.number().int(),
+  /** Not loaded: put to sleep, or restored and not shown yet. */
+  asleep: z.boolean(),
 })
 export type TabInfo = z.infer<typeof TabInfo>
 

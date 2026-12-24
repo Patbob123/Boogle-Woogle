@@ -202,6 +202,19 @@ export function settingsHtml(token: string, s: Settings): string {
         `<option value="${id}"${id === s.searchEngine ? ' selected' : ''}>${e.name}</option>`,
     )
     .join('')
+  const sleep = Object.entries({
+    15: 'After 15 minutes',
+    30: 'After 30 minutes',
+    60: 'After 1 hour',
+    180: 'After 3 hours',
+    0: 'Never',
+  })
+    .sort(([a], [b]) => (Number(a) || Infinity) - (Number(b) || Infinity))
+    .map(
+      ([n, label]) =>
+        `<option value="${n}"${Number(n) === s.sleepAfter ? ' selected' : ''}>${label}</option>`,
+    )
+    .join('')
   const check = (name: keyof Settings, label: string) =>
     `<label class="field"><span>${label}</span><input type="checkbox" name="${name}"${s[name] ? ' checked' : ''}></label>`
   return layout(
@@ -214,6 +227,7 @@ export function settingsHtml(token: string, s: Settings): string {
       ${check('blockAds', 'Block ads and trackers')}
       ${check('restoreSession', 'Reopen your windows and tabs on startup')}
       ${check('showBookmarksBar', 'Show the bookmarks bar')}
+      <label class="field"><span>Put background tabs to sleep to save memory</span><select name="sleepAfter">${sleep}</select></label>
       <p><button>Save</button></p>`,
     )}`,
   )

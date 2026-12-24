@@ -55,6 +55,7 @@ function item(fn: () => void) {
     <button
       class="tile"
       class:active={t.id === activeId}
+      class:asleep={t.asleep}
       title={t.title}
       draggable="true"
       ondragstart={() => (dragId = t.id)}
@@ -72,6 +73,7 @@ function item(fn: () => void) {
     <div
       class="tab"
       class:active={t.id === activeId}
+      class:asleep={t.asleep}
       role="tab"
       tabindex="-1"
       aria-selected={t.id === activeId}
@@ -163,6 +165,9 @@ function item(fn: () => void) {
   .tile.active {
     background: var(--surface-hover);
     color: var(--text);
+  }
+  .asleep > :is(img, .globe, .title) {
+    opacity: 0.55;
   }
   .gap {
     width: 6px;

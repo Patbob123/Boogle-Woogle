@@ -104,6 +104,11 @@ export class BrowserWindowController {
         deps.onTabsChanged()
         this.syncPrompt()
       },
+      sleepAfter: () => deps.profile.settings.get().sleepAfter,
+      notifies: (url) => {
+        const origin = originOf(url)
+        return !!origin && deps.profile.permissions.get(origin, 'notifications') === true
+      },
       onTabReset: (id) => this.prompts.drop(id),
       onFindResult: (r) => this.send(Channel.findResult, r),
       onCommand: (c) => this.runCommand(c),
