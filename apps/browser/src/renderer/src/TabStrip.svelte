@@ -1,5 +1,6 @@
 <script lang="ts">
 import { GroupColour, type TabGroup, type TabInfo } from '@boogle/protocol'
+import { frost } from './frost'
 import Icon from './Icon.svelte'
 import { duration, grow, shrink, slide } from './motion'
 import { ui } from './ui.svelte'
@@ -229,7 +230,7 @@ function item(fn: () => void) {
 
 {#if menu}
   {@const m = menu}
-  <div class="menu" style:left="{m.x}px" style:top="{m.y}px" role="menu">
+  <div class="menu" use:frost style:left="{m.x}px" style:top="{m.y}px" role="menu">
     <button role="menuitem" onclick={() => item(() => act({ type: 'pin', id: m.tab.id, pinned: !m.tab.pinned }))}>{m.tab.pinned ? 'Unpin tab' : 'Pin tab'}</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'duplicate', id: m.tab.id }))}>Duplicate</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'mute', id: m.tab.id, muted: !m.tab.muted }))}>{m.tab.muted ? 'Unmute tab' : 'Mute tab'}</button>
@@ -260,7 +261,7 @@ function item(fn: () => void) {
 {#if edited && editAt}
   {@const g = edited}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-  <div class="menu edit" style:left="{editAt.x}px" style:top="{editAt.y}px" role="dialog" aria-label="Tab group" onclick={(e) => e.stopPropagation()}>
+  <div class="menu edit" use:frost style:left="{editAt.x}px" style:top="{editAt.y}px" role="dialog" aria-label="Tab group" onclick={(e) => e.stopPropagation()}>
     <input
       type="text"
       aria-label="Group name"
@@ -620,7 +621,7 @@ function item(fn: () => void) {
     padding: 5px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     -webkit-app-region: no-drag;
   }

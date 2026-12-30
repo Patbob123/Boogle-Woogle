@@ -37,6 +37,7 @@ const api: BoogleApi = {
   suggest: (req) => ipcRenderer.invoke(Channel.suggest, req),
   onPermissionPrompt: (cb) => listen<PermissionPrompt | null>(Channel.permissionPrompt, cb),
   answerPermission: (a) => ipcRenderer.send(Channel.permissionAnswer, a),
+  getBackdrop: () => ipcRenderer.invoke(Channel.backdrop),
   getSiteInfo: () => ipcRenderer.invoke(Channel.siteInfo),
   siteAction: (action) => ipcRenderer.send(Channel.siteAction, action),
   onExtensionButtons: (cb) => listen<ExtensionButton[]>(Channel.extensionButtons, cb),

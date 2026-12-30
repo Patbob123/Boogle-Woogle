@@ -12,6 +12,11 @@ export type SleepAfter = z.infer<typeof SleepAfter>
 export const WindowOpacity = z.literal([100, 80, 55, 35])
 export type WindowOpacity = z.infer<typeof WindowOpacity>
 
+/** How solid menus are, in percent; the rest is a blurred picture of the page. */
+export const MenuOpacity = z.literal([100, 85, 70, 55])
+/** In pixels. */
+export const MenuBlur = z.literal([6, 14, 28])
+
 /** Where the colours come from. `desktop` is the user's own theme file, or dark without one. */
 export const ThemeMode = z.enum(['desktop', 'system', 'dark', 'light'])
 export type ThemeMode = z.infer<typeof ThemeMode>
@@ -33,12 +38,21 @@ export const Settings = z.object({
   mailApp: MailApp.default('ask'),
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
+  menuOpacity: MenuOpacity.default(70),
+  menuBlur: MenuBlur.default(14),
   theme: ThemeMode.default('desktop'),
   /** Hide the bars until the mouse reaches their edge of the window. */
   compact: z.boolean().default(false),
   /** Zen Mode: tabs and controls in a sidebar instead of along the top. */
   zen: z.boolean().default(false),
   zenSide: z.enum(['left', 'right']).default('right'),
+  /** The buttons that minimize, maximize and close the window. */
+  buttonStyle: z.enum(['icons', 'dots']).default('icons'),
+  buttonSide: z.enum(['left', 'right']).default('left'),
+  buttonColours: z.boolean().default(true),
+  buttonMinimize: z.boolean().default(true),
+  buttonMaximize: z.boolean().default(true),
+  buttonClose: z.boolean().default(true),
 })
 export type Settings = z.infer<typeof Settings>
 

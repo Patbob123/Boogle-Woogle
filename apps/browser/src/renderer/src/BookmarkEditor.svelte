@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { BookmarkEdit } from '@boogle/protocol'
+import { frost } from './frost'
 import { ui } from './ui.svelte'
 
 let edit = $state<BookmarkEdit | null>(null)
@@ -51,7 +52,7 @@ function onkeydown(e: KeyboardEvent) {
 
 {#if ui.popover === 'bookmark' && edit}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <form
+  <form use:frost
     class="pop"
     aria-label="Bookmark"
     onclick={(e) => e.stopPropagation()}
@@ -90,7 +91,7 @@ function onkeydown(e: KeyboardEvent) {
     padding: 12px 14px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     font-size: 12px;
   }

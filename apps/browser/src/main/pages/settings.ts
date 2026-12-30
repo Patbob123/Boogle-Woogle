@@ -223,6 +223,22 @@ export function settingsHtml(p: SettingsPage): string {
           [55, 'Translucent'],
           [35, 'Very translucent'],
         ])}
+        ${pick(
+          'menuOpacity',
+          'Frosted menus',
+          [
+            [100, 'Off'],
+            [85, 'A little'],
+            [70, 'Frosted'],
+            [55, 'Very frosted'],
+          ],
+          'How much of the page shows through menus and dialogs',
+        )}
+        ${pick('menuBlur', 'Blur of frosted menus', [
+          [6, 'Light'],
+          [14, 'Medium'],
+          [28, 'Strong'],
+        ])}
         ${toggle('showBookmarksBar', 'Show the bookmarks bar', 'Ctrl+Shift+B')}
         ${toggle('compact', 'Compact mode', 'Hide the bars until the mouse reaches their edge of the window (Ctrl+Alt+C)')}
         ${toggle('zen', 'Zen Mode', 'Tabs, address and buttons in a sidebar, like Zen Browser (Ctrl+Alt+Z)', 'vertical tabs')}
@@ -230,6 +246,23 @@ export function settingsHtml(p: SettingsPage): string {
           ['right', 'Right'],
           ['left', 'Left'],
         ])}
+      </div>`,
+    },
+    {
+      id: 'buttons',
+      rows: `<div class="card">
+        ${pick('buttonStyle', 'Style', [
+          ['icons', 'Icons'],
+          ['dots', 'Dots'],
+        ])}
+        ${pick('buttonSide', 'Side of the window', [
+          ['left', 'Left'],
+          ['right', 'Right'],
+        ])}
+        ${toggle('buttonColours', 'Colour under the mouse', 'Red, yellow and green; otherwise they only light up')}
+        ${toggle('buttonMinimize', 'Show the minimize button')}
+        ${toggle('buttonMaximize', 'Show the maximize button', 'Double-clicking an empty part of the bar does the same')}
+        ${toggle('buttonClose', 'Show the close button', 'Exit in the menu closes all of boogle')}
       </div>`,
     },
     {

@@ -568,11 +568,31 @@ export class BrowserWindowController {
 
   private sendLayout(): void {
     this.sentCompact = this.compact
+    const settings = this.deps.profile.settings.get()
     const layout: WindowLayout = {
       fullscreen: this.win.isFullScreen(),
       maximized: this.win.isMaximized(),
       private: this.private,
-      opacity: this.deps.profile.settings.get().windowOpacity,
+      opacity: settings.windowOpacity,
+      buttons: {
+        style: settings.buttonStyle,
+        side: settings.buttonSide,
+        colours: settings.buttonColours,
+        // Close is always the one in the corner.
+        shown: (settings.buttonSide === 'left'
+          ? (['close', 'minimize', 'maximize'] as const)
+          : (['minimize', 'maximize', 'close'] as const)
+        ).filter(
+          (b) =>
+            ({
+              close: settings.buttonClose,
+              minimize: settings.buttonMinimize,
+              maximize: settings.buttonMaximize,
+            })[b],
+        ),
+      },
+      menuOpacity: settings.menuOpacity,
+      menuBlur: settings.menuBlur,
       compact: this.sentCompact,
       zen: this.zen,
       updateReady: this.deps.engine().next !== null,

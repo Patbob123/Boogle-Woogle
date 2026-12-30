@@ -1,4 +1,5 @@
 import {
+  type Backdrop,
   type FindResult,
   GroupColour,
   type HistoryDirection,
@@ -276,6 +277,16 @@ export class TabManager {
   get shownIds(): number[] {
     const ids = this.shown.map((t) => t.id)
     return ids.sort((a, b) => Number(b === this.activeId) - Number(a === this.activeId))
+  }
+
+  /** Small pictures of the pages on screen. */
+  async pictures(): Promise<Backdrop[]> {
+    const all = this.shown.map(async ({ id, wc }) => {
+      const picture = await wc.capturePage().catch(() => null)
+      if (!picture || picture.isEmpty()) return []
+      return [{ id, image: picture.resize({ width: 320 }).toDataURL() }]
+    })
+    return (await Promise.all(all)).flat()
   }
 
   private byId(id: number | null): Tab | undefined {

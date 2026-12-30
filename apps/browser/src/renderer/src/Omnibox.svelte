@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { Suggestion } from '@boogle/protocol'
 import { describeUrl } from './display'
+import { frost } from './frost'
 import { ui } from './ui.svelte'
 
 let { url, loading, blocked }: { url: string; loading: boolean; blocked: number | null } = $props()
@@ -163,7 +164,7 @@ function submit(e: SubmitEvent) {
 </form>
 
 {#if open}
-  <div class="suggestions" role="listbox">
+  <div class="suggestions" use:frost role="listbox">
     {#each items as s, i (`${s.kind}:${s.url}:${s.title}`)}
       <!-- mousedown would blur the input and close the list before the click lands -->
       <button
@@ -194,7 +195,7 @@ function submit(e: SubmitEvent) {
     padding: 5px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
   .suggestions button {

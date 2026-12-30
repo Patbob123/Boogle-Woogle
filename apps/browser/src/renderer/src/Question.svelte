@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { Question } from '@boogle/protocol'
 import { fade } from 'svelte/transition'
+import { frost } from './frost'
 import Icon from './Icon.svelte'
 import { duration, pop } from './motion'
 
@@ -36,7 +37,7 @@ function modal(box: HTMLElement) {
 
 <div class="veil" class:square transition:fade={{ duration: duration(120) }}>
   {#key question.id}
-    <div class="box" role="alertdialog" aria-modal="true" aria-labelledby="question" aria-describedby="detail" use:modal in:pop>
+    <div class="box" role="alertdialog" aria-modal="true" aria-labelledby="question" aria-describedby="detail" use:modal use:frost in:pop>
       <header><span class="badge" class:danger={question.buttons.some((b) => b.look === 'danger')}><Icon name={question.icon} size={18} /></span><strong id="question">{question.title}</strong></header>
       <p id="detail">{question.detail}</p>
       <div class="buttons" class:list={question.buttons.length > 3}>
@@ -71,7 +72,7 @@ function modal(box: HTMLElement) {
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 16px;
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
   }
   header {

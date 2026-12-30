@@ -1,6 +1,6 @@
 # Builds from this checkout: cd here and run `makepkg -si`.
 pkgname=boogle
-pkgver=0.1.0.r27.g9666fd6
+pkgver=0.1.0.r28.gb73a242
 pkgrel=1
 pkgdesc='Boogle Woogle, a desktop web browser you can share with friends'
 arch=('x86_64')

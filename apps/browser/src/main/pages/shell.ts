@@ -78,6 +78,7 @@ export const ENTRIES = {
   start: setting('start', 'Get started', 'rocket'),
   import: setting('import', 'Import', 'download'),
   appearance: setting('appearance', 'Appearance', 'palette'),
+  buttons: setting('buttons', 'Window buttons', 'windowButtons'),
   search: setting('search', 'Search engine', 'search'),
   privacy: setting('privacy', 'Privacy and security', 'lock'),
   permissions: setting('permissions', 'Site permissions', 'tune'),

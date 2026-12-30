@@ -2606,3 +2606,126 @@ test('a page can share what the user picks, and nothing if they cancel', async (
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('menus are frosted glass over the page, as much as the settings say', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await serve({
+    '/': `<title>stripes</title><body style="margin:0;height:100vh;background:repeating-linear-gradient(90deg,#f40 0 160px,#08f 160px 320px)">`,
+  })
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, site.url)
+    await expect(ui.getByRole('tab').first()).toContainText('stripes')
+    const menu = ui.getByRole('menu', { name: 'Boogle menu' })
+    const open = () =>
+      expect(async () => {
+        if (!(await menu.isVisible())) await ui.getByLabel('Menu').click()
+        await expect(menu).toBeVisible({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    const picture = () =>
+      ui.evaluate(() => document.documentElement.style.getPropertyValue('--frost'))
+    await open()
+    await expect.poll(picture).toContain('data:image')
+    await ui.waitForTimeout(400)
+    await shoot(ui, 'frost-menu')
+    // Also with a wide font every item fits on its own row.
+    await ui.addStyleTag({ content: ':root{--font:monospace}' })
+    const wrapped = await menu
+      .locator('.item span')
+      .evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height > 24).length)
+    expect(wrapped).toBe(0)
+    await shoot(ui, 'frost-menu-mono')
+    // The colours of the page come through, and stay dark enough to read on.
+    const colours = await ui.evaluate(
+      async (css) => {
+        const image = new Image()
+        image.src = css.slice(5, -2)
+        await image.decode()
+        const c = document.createElement('canvas')
+        c.width = image.width
+        c.height = image.height
+        const context = c.getContext('2d') as CanvasRenderingContext2D
+        context.drawImage(image, 0, 0)
+        return [80, 240].map((x) => [
+          ...context.getImageData(((x + 8) * c.width) / innerWidth, c.height / 2, 1, 1).data,
+        ])
+      },
+      (await picture()).replaceAll("'", '"').replace(/url\((?!")(.*)\)/, 'url("$1")'),
+    )
+    expect(colours[0]?.[0]).toBeGreaterThan((colours[0]?.[2] ?? 255) + 50)
+    expect(colours[1]?.[2]).toBeGreaterThan((colours[1]?.[0] ?? 255) + 50)
+    await ui.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    expect(await picture()).toBe('')
+
+    await go(ui, 'boogle://settings/appearance')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.locator('#menuOpacity select').selectOption('100')
+    await expect(settings.locator('#menuOpacity select')).toHaveValue('100')
+    await open()
+    await ui.waitForTimeout(400)
+    expect(await picture()).toBe('')
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('the window buttons are icons, and can be changed in the settings', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const labels = () =>
+      ui
+        .locator('.controls button')
+        .evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')))
+    await expect(ui.locator('.controls svg')).toHaveCount(3)
+    expect(await labels()).toEqual(['Close window', 'Minimize', 'Maximize'])
+    // From the very edge of the window too, next to its round corner.
+    const at = (x: number, y: number) =>
+      ui.evaluate(
+        ([x, y]) =>
+          document.elementFromPoint(x as number, y as number)?.closest('button')?.ariaLabel,
+        [x, y],
+      )
+    expect(await at(11, 1)).toBe('Close window')
+    await ui.getByLabel('Minimize').hover()
+    await ui.waitForTimeout(200)
+    await shoot(ui, 'buttons-icons')
+
+    await go(ui, 'boogle://settings/buttons')
+    const settings = await pageAt(app, 'boogle://settings')
+    await ui.waitForTimeout(300)
+    await shoot(settings, 'buttons-settings')
+    await settings.locator('#buttonSide select').selectOption('right')
+    await expect.poll(labels).toEqual(['Minimize', 'Maximize', 'Close window'])
+    const width = await ui.evaluate(() => innerWidth)
+    expect(await at(width - 11, 1)).toBe('Close window')
+    await shoot(ui, 'buttons-right')
+    await app.evaluate(({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+      wc?.sendInputEvent({ type: 'keyDown', keyCode: 'Z', modifiers: ['control', 'alt'] })
+    })
+    await expect(ui.locator('.frame.zen')).toHaveCount(1)
+    await ui.waitForTimeout(300)
+    // Beside back, forward and reload, not on top of them.
+    const nav = await ui.locator('.nav').boundingBox()
+    const buttons = await ui.locator('.controls').boundingBox()
+    expect((nav?.x ?? 0) + (nav?.width ?? 0)).toBeLessThanOrEqual(buttons?.x ?? 0)
+    await shoot(ui, 'buttons-zen')
+
+    await settings.locator('#buttonStyle select').selectOption('dots')
+    await expect(ui.locator('.controls svg')).toHaveCount(0)
+    await settings.locator('#buttonMaximize input').uncheck()
+    await expect.poll(labels).toEqual(['Minimize', 'Close window'])
+    await settings.locator('#buttonMinimize input').uncheck()
+    await settings.locator('#buttonClose input').uncheck()
+    await expect(ui.locator('.controls')).toHaveCount(0)
+  } finally {
+    await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})

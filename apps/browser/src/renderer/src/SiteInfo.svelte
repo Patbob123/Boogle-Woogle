@@ -3,6 +3,7 @@ import { PermissionKind, type SiteInfo } from '@boogle/protocol'
 import { cubicOut } from 'svelte/easing'
 import { fly } from 'svelte/transition'
 import { PERMISSIONS } from '../../permissions'
+import { frost } from './frost'
 import Icon from './Icon.svelte'
 import { duration, pop } from './motion'
 import { ui } from './ui.svelte'
@@ -68,7 +69,7 @@ function done(run: () => void) {
 {#if ui.popover === 'siteinfo' && info}
   {@const { origin, permissions, adblock } = info}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="pop" class:wide={view === 'css'} style:left="{left}px" style:height={height ? `${height}px` : null} in:pop onclick={(e) => e.stopPropagation()}>
+  <div class="pop" use:frost class:wide={view === 'css'} style:left="{left}px" style:height={height ? `${height}px` : null} in:pop onclick={(e) => e.stopPropagation()}>
     <div class="size" bind:offsetHeight={height}>
       {#key view}
         <div class="view" in:fly={{ x: view === 'main' ? -28 : 28, duration: duration(200), easing: cubicOut }}>
@@ -175,7 +176,7 @@ function done(run: () => void) {
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     transform-origin: 14px 0;
     transition:

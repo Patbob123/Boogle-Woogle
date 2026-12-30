@@ -27,6 +27,7 @@ export const Channel = {
   permissionPrompt: 'permission:prompt',
   permissionAnswer: 'permission:answer',
   siteInfo: 'site:info',
+  backdrop: 'ui:backdrop',
   siteAction: 'site:action',
   extensionButtons: 'extensions:buttons',
   extensionClick: 'extensions:click',
@@ -39,6 +40,12 @@ export const NavigateRequest = z.object({
   url: z.string().min(1).max(8192),
 })
 export type NavigateRequest = z.infer<typeof NavigateRequest>
+
+/** What a tab's page looks like, as a data: URL. */
+export interface Backdrop {
+  id: number
+  image: string
+}
 
 /** Something the user has to decide before anything else in the window. */
 export const Question = z.object({
@@ -64,6 +71,15 @@ export const WindowLayout = z.object({
   fullscreen: z.boolean(),
   maximized: z.boolean(),
   private: z.boolean(),
+  /** The window's own buttons, in the order they are in. */
+  buttons: z.object({
+    style: z.enum(['icons', 'dots']),
+    side: z.enum(['left', 'right']),
+    colours: z.boolean(),
+    shown: z.array(WindowControl),
+  }),
+  menuOpacity: z.number(),
+  menuBlur: z.number(),
   /** How solid the window is, in percent. */
   opacity: z.number(),
   /** Compact mode is hiding the bars: they only show, over the page, when asked for. */
@@ -439,6 +455,8 @@ export interface BoogleApi {
   onPermissionPrompt(cb: (prompt: PermissionPrompt | null) => void): () => void
   answerPermission(a: PermissionAnswer): void
   getSiteInfo(): Promise<SiteInfo | null>
+  /** Small pictures of the pages on screen, for frosted menus. */
+  getBackdrop(): Promise<Backdrop[]>
   siteAction(action: SiteAction): void
   suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void

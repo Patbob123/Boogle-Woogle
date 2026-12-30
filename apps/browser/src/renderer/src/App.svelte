@@ -10,6 +10,7 @@ import type {
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
+import { untrack } from 'svelte'
 import { PERMISSIONS } from '../../permissions'
 import { splitCards } from '../../split'
 import AppMenu from './AppMenu.svelte'
@@ -18,6 +19,7 @@ import Bookmarks from './Bookmarks.svelte'
 import Downloads from './Downloads.svelte'
 import { tintPath } from './display'
 import FindBar from './FindBar.svelte'
+import { dropFrost, frost, takeFrost } from './frost'
 import Icon from './Icon.svelte'
 import Omnibox from './Omnibox.svelte'
 import Question from './Question.svelte'
@@ -41,6 +43,9 @@ let layout = $state<WindowLayout>({
   maximized: false,
   private: false,
   opacity: 100,
+  buttons: { style: 'icons', side: 'left', colours: true, shown: [] },
+  menuOpacity: 100,
+  menuBlur: 0,
   compact: false,
   zen: null,
   updateReady: false,
@@ -160,6 +165,14 @@ function resize(e: PointerEvent) {
 
 const nav = window.boogle.navAction
 
+const controls = $derived({
+  close: { label: 'Close window', icon: 'close' },
+  minimize: { label: 'Minimize', icon: 'minus' },
+  maximize: layout.maximized
+    ? ({ label: 'Restore', icon: 'restore' } as const)
+    : ({ label: 'Maximize', icon: 'maximize' } as const),
+} as const)
+
 function clickExtension(e: MouseEvent, id: string, button: 'main' | 'menu') {
   e.preventDefault()
   const right = (e.currentTarget as HTMLElement).getBoundingClientRect().right
@@ -202,6 +215,27 @@ function showReload() {
 // Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
   window.boogle.setOverlay(ui.popover !== null || peek || onGap || resizing || question !== null)
+})
+// Frosted popovers need a picture of what is behind them.
+const frosted = $derived(layout.menuOpacity < 100 && (ui.popover !== null || question !== null))
+const takePicture = () =>
+  void takeFrost(
+    cards.map(({ rect, tab }) => ({ rect, id: tab?.id })),
+    { width, height },
+    layout,
+  )
+$effect(() => {
+  if (!frosted) return
+  untrack(takePicture)
+  return dropFrost
+})
+// Zooming from the menu changes the page behind it, which takes a moment.
+const zoom = $derived(active?.zoom)
+$effect(() => {
+  void [zoom, width, height]
+  if (!untrack(() => frosted)) return
+  const timer = setTimeout(takePicture, 200)
+  return () => clearTimeout(timer)
 })
 // Switching tabs dismisses popovers.
 const activeTabId = $derived(tabsState.activeId)
@@ -249,11 +283,14 @@ $effect(() => {
   {/if}
   <div class="bars">
     <header class="top">
-      <div class="controls">
-        <button class="dot close" aria-label="Close window" onclick={() => window.boogle.windowControl('close')}></button>
-        <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
-        <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
-      </div>
+      {#if layout.buttons.shown.length}
+        <div class="controls {layout.buttons.style} {layout.buttons.side}" class:colours={layout.buttons.colours}>
+          {#each layout.buttons.shown as b (b)}
+            {@const { label, icon } = controls[b]}
+            <button class={b} aria-label={label} title={label} onclick={() => window.boogle.windowControl(b)}>{#if layout.buttons.style === 'icons'}<Icon name={icon} />{/if}</button>
+          {/each}
+        </div>
+      {/if}
       <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} groups={tabsState.groups} />
     </header>
     <div class="toolbar">
@@ -355,14 +392,14 @@ $effect(() => {
   <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} />
   <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'reload'}
-    <div class="hist reload" role="menu">
+    <div class="hist reload" role="menu" use:frost>
       <button role="menuitem" onclick={() => nav('reload')}>Reload <kbd>Ctrl+R</kbd></button>
       <button role="menuitem" title="Fetch everything again instead of using saved copies" onclick={() => nav('hardReload')}>Hard reload <kbd>Ctrl+Shift+R</kbd></button>
     </div>
   {/if}
   {#if ui.popover === 'history' && hist}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="hist" onclick={(e) => e.stopPropagation()}>
+    <div class="hist" use:frost onclick={(e) => e.stopPropagation()}>
       {#each hist.entries as entry (entry.index)}
         <button
           title={entry.url}
@@ -531,6 +568,17 @@ $effect(() => {
     width: auto;
     padding-right: 8px;
   }
+  .zen .controls.right {
+    grid-area: 1 / 2;
+    justify-self: end;
+    padding: 0 12px 0 0;
+  }
+  .zen .top:has(.controls.right) + .toolbar .nav {
+    padding: 0 0 0 8px;
+  }
+  .zen .top:has(.controls.right) + .toolbar .nav {
+    grid-area: 1 / 1;
+  }
   .zen .toolbar :global(.omnibox) {
     grid-area: 2 / 1 / auto / span 2;
     width: auto;
@@ -597,20 +645,77 @@ $effect(() => {
   }
   .controls {
     display: flex;
-    gap: 8px;
     -webkit-app-region: no-drag;
   }
-  .dot {
+  .top .controls.right {
+    order: 1;
+  }
+  .controls button {
+    --lit: var(--surface-hover);
+    position: relative;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text-muted);
+    transition: background 0.12s, color 0.12s;
+  }
+  /* They can be hit from the edge of the window, like the tabs. */
+  .controls button::after {
+    content: '';
+    position: absolute;
+    inset: var(--reach) -1px;
+  }
+  .controls.left button:first-child::after {
+    left: -12px;
+  }
+  .controls.right button:last-child::after {
+    right: -12px;
+  }
+  .colours .close {
+    --lit: #ff5f57;
+  }
+  .colours .minimize {
+    --lit: #febc2e;
+  }
+  .colours .maximize {
+    --lit: #28c840;
+  }
+  .icons {
+    --reach: -7px;
+    gap: 2px;
+  }
+  .icons button {
+    width: 26px;
+    height: 26px;
+  }
+  .icons button:hover {
+    background: color-mix(in srgb, var(--lit) 28%, transparent);
+    color: var(--text);
+  }
+  .icons:not(.colours) button:hover {
+    background: var(--lit);
+  }
+  .dots {
+    --reach: -14px;
+    gap: 8px;
+  }
+  .dots button {
     width: 12px;
     height: 12px;
-    border-radius: var(--radius-pill);
-    border: 0;
-    padding: 0;
-    background: var(--surface-hover);
+    background: var(--surface-active);
   }
-  .dot.close:hover { background: #ff5f57; }
-  .dot.min:hover { background: #febc2e; }
-  .dot.max:hover { background: #28c840; }
+  .dots button::after {
+    inset-inline: -4px;
+  }
+  .dots button:hover {
+    background: var(--lit);
+  }
+  .dots:not(.colours) button:hover {
+    background: var(--text-muted);
+  }
   .toolbar {
     height: 36px;
     display: flex;
@@ -751,7 +856,7 @@ $effect(() => {
     padding: 5px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
   .hist button {

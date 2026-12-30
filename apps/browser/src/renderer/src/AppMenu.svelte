@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { MenuCommand } from '@boogle/protocol'
+import { frost } from './frost'
 import Icon, { type IconName } from './Icon.svelte'
 import { pop } from './motion'
 import { ui } from './ui.svelte'
@@ -76,7 +77,7 @@ function keyboard(menu: HTMLElement) {
 {/snippet}
 
 {#if ui.popover === 'menu'}
-  <div class="menu" role="menu" aria-label="Boogle menu" tabindex="-1" use:keyboard in:pop>
+  <div class="menu" role="menu" aria-label="Boogle menu" tabindex="-1" use:keyboard use:frost in:pop>
     {#if updateReady}
       <button class="item update" role="menuitem" onclick={() => run('about')}><Icon name="rocket" /><span>Security update available</span></button>
       <hr />
@@ -111,14 +112,17 @@ function keyboard(menu: HTMLElement) {
     bottom: var(--pop-bottom, auto);
     left: var(--pop-left, auto);
     z-index: 10;
-    width: 310px;
+    /* Fonts differ in width, and a label that wraps doesn't fit its row. */
+    width: max-content;
+    min-width: 310px;
+    max-width: calc(100vw - 24px);
     max-height: calc(100vh - 84px);
     box-sizing: border-box;
     overflow: auto;
     padding: 6px;
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--tint-solid);
+    background-color: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     outline: none;
     transform-origin: var(--pop-origin, calc(100% - 14px) 0);
@@ -152,6 +156,10 @@ function keyboard(menu: HTMLElement) {
   }
   span {
     flex: 1;
+  }
+  span,
+  kbd {
+    white-space: nowrap;
   }
   .item :global(svg),
   .zoom > :global(svg) {
