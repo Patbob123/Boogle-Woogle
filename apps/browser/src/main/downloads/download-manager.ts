@@ -108,6 +108,10 @@ export class DownloadManager {
     }))
   }
 
+  finished(): number {
+    return this.entries.filter((e) => e.state !== 'progressing').length
+  }
+
   act(a: DownloadAction): void {
     if (a.type === 'clear') {
       this.entries = this.entries.filter((e) => e.state === 'progressing')

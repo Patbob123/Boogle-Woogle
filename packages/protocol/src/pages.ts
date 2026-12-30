@@ -43,6 +43,8 @@ export const Settings = z.object({
   menuOpacity: MenuOpacity.default(70),
   menuBlur: MenuBlur.default(14),
   theme: ThemeMode.default('desktop'),
+  /** A picture of the page when the mouse rests on its tab. */
+  tabPreviews: z.boolean().default(true),
   /** Hide the bars until the mouse reaches their edge of the window. */
   compact: z.boolean().default(false),
   /** Zen Mode: tabs and controls in a sidebar instead of along the top. */

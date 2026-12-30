@@ -232,6 +232,31 @@ test('downloads ask where to, and so does Save image as, also for images a page 
   }
 })
 
+test('the developer tools open on the page, also from the address bar', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    await chromeUi(app)
+    await pageAt(app, 'boogle://newtab')
+    await app.evaluate(({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+      wc?.sendInputEvent({ type: 'keyDown', keyCode: 'I', modifiers: ['control', 'shift'] })
+    })
+    const open = () =>
+      app.evaluate(({ webContents }) =>
+        webContents
+          .getAllWebContents()
+          .filter((w) => w.isDevToolsOpened())
+          .map((w) => w.getURL()),
+      )
+    await expect.poll(open).toEqual([expect.stringContaining('boogle://newtab')])
+    expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu())).toBeNull()
+  } finally {
+    await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 /** Which view the keyboard goes to: the browser's own UI, or a page's address. */
 function keyboardIn(app: ElectronApplication): Promise<string> {
   return app.evaluate(({ webContents }) => {
@@ -2892,6 +2917,150 @@ test('the window buttons are icons, and can be changed in the settings', async (
     await expect(ui.locator('.controls')).toHaveCount(0)
   } finally {
     await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('tabs show their page on hover, sites sit in the launcher, and the cleaner cleans', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const server = createServer((req, res) => {
+    if (req.url === '/icon.png') return res.writeHead(200, { 'content-type': 'image/png' }).end(png)
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'a=1; max-age=9999' })
+    res.end(
+      `<title>page ${req.url}</title><link rel=icon href=/icon.png><body style="background:teal;color:white"><h1>Hello from ${req.url}</h1><input>`,
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const other = site.replace('127.0.0.1', 'localhost')
+  const app = await launch(home)
+  const shot = async (page: Page, name: string) => {
+    const dir = process.env.BOOGLE_SHOTS
+    if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+  }
+  /** Is boogle's own view above the pages? */
+  const raised = () =>
+    app.evaluate(({ BaseWindow }) => {
+      const views = BaseWindow.getAllWindows()[0]?.contentView
+        .children as Electron.WebContentsView[]
+      return views.at(-1)?.webContents.getURL().includes('renderer/index.html')
+    })
+  /** Pick from the system menu that opens next. */
+  const choose = (label: string) =>
+    app.evaluate(({ Menu }, name) => {
+      const real = Menu.prototype.popup
+      Menu.prototype.popup = function () {
+        Menu.prototype.popup = real
+        this.items.find((i) => i.label === name)?.click()
+      }
+    }, label)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const preview = ui.getByRole('tooltip')
+    await go(ui, `${site}/one`)
+    await expect(tabs.first()).toContainText('page /one')
+    await ui.getByLabel('New tab').click()
+    await go(ui, `${other}/two`)
+    await expect(tabs.last()).toContainText('page /two')
+
+    // --- previews ---
+    const field = (await pageAt(app, `${other}/two`)).locator('input')
+    await field.click()
+    await expect
+      .poll(
+        async () => {
+          await ui.mouse.move(700, 60)
+          await tabs.first().hover()
+          return preview.locator('.page').count()
+        },
+        { intervals: [900] },
+      )
+      .toBe(1)
+    await expect(preview).toContainText('page /one')
+    await expect(preview).toContainText('127.0.0.1')
+    await expect(preview).toContainText(/\d MB/)
+    await expect.poll(raised).toBe(true)
+    await shot(ui, 'preview')
+    // Looking doesn't take the keyboard from the page.
+    expect(await field.evaluate((e) => document.hasFocus() && document.activeElement === e)).toBe(
+      true,
+    )
+    // The page that is on screen needs no picture.
+    await tabs.last().hover()
+    await expect(preview).toContainText('page /two')
+    await expect(preview.locator('.picture')).toHaveCount(0)
+    await tabs.first().click()
+    await expect(preview).toHaveCount(0)
+    await expect.poll(raised).toBe(false)
+
+    // --- launcher ---
+    await expect(ui.locator('.launcher')).toHaveCount(0)
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitem', { name: 'Zen Mode' }).click()
+    const launcher = ui.locator('.launcher')
+    await launcher.getByText('Add this page to the launcher').click()
+    await expect(launcher.getByRole('button')).toHaveCount(1)
+    await tabs.last().click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'Add to launcher' }).click()
+    await expect(launcher.getByRole('button')).toHaveCount(2)
+    await expect(launcher.locator('img')).toHaveCount(2)
+    // It goes to the tab that has the site, or opens one if none does.
+    await launcher.getByLabel('page /two').click()
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs).toHaveCount(2)
+    await tabs.first().hover()
+    await expect(preview).toBeVisible()
+    await shot(ui, 'zen-preview')
+    await tabs.first().getByLabel('Close tab').click()
+    await expect(tabs).toHaveCount(1)
+    await launcher.getByLabel('page /one').click()
+    await expect(tabs).toHaveCount(2)
+    await expect(tabs.last()).toContainText('page /one')
+    // They are no bookmarks.
+    await expect(ui.locator('.bookmarks')).toContainText('Press Ctrl+D')
+    await choose('Remove from launcher')
+    await launcher.getByLabel('page /two').click({ button: 'right' })
+    await expect(launcher.getByRole('button')).toHaveCount(1)
+
+    // --- memory and cleaner ---
+    const panel = ui.getByRole('dialog', { name: 'Memory and cleaner' })
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitem', { name: 'Memory and cleaner' }).click()
+    await expect(panel.locator('.big')).toHaveText(/\d (MB|GB)/)
+    await expect(panel.locator('.row')).toHaveCount(2)
+    await shot(ui, 'cleaner')
+    await panel.getByText('Put background tabs to sleep').click()
+    await expect(panel).toContainText('Put 1 tab to sleep')
+    await expect(ui.locator('.tab.asleep')).toHaveCount(1)
+    const cookies = () =>
+      app.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({})).length)
+    expect(await cookies()).toBeGreaterThan(0)
+    await panel.getByRole('radio', { name: 'Med' }).click()
+    await panel.getByText('Start cleaning').click()
+    await expect(panel).toContainText('Done. Freed')
+    await expect(panel).toContainText('0 visits')
+    expect(await cookies()).toBeGreaterThan(0)
+    // Erasing the history doesn't blank the launcher.
+    await expect(launcher.locator('img')).toHaveCount(1)
+    // The strongest level asks first.
+    await panel.getByRole('radio', { name: 'Max' }).click()
+    await panel.getByText('Start cleaning').click()
+    await ui.getByRole('button', { name: 'Cancel' }).click()
+    await expect(panel).toBeVisible()
+    expect(await cookies()).toBeGreaterThan(0)
+    await panel.getByText('Start cleaning').click()
+    await ui.getByRole('button', { name: 'Clean', exact: true }).click()
+    await expect.poll(cookies).toBe(0)
+    await expect(panel).toContainText('Done. Freed')
+    await shot(ui, 'cleaner-done')
+  } finally {
+    await quit(app)
+    server.close()
     rmSync(home, { recursive: true, force: true })
   }
 })

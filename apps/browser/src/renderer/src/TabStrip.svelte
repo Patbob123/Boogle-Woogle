@@ -1,5 +1,5 @@
 <script lang="ts">
-import { GroupColour, type TabGroup, type TabInfo } from '@boogle/protocol'
+import { GROUP_COLOURS, type TabGroup, type TabInfo } from '@boogle/protocol'
 import { frost } from './frost'
 import Icon from './Icon.svelte'
 import { duration, grow, shrink, slide } from './motion'
@@ -10,16 +10,17 @@ let {
   activeId,
   vertical,
   groups,
+  previews,
 }: {
   tabs: TabInfo[]
   activeId: number | null
   vertical: boolean
   groups: TabGroup[]
+  previews: boolean
 } = $props()
 
 let menuAt = $state<{ tab: TabInfo; x: number; y: number } | null>(null)
 const menu = $derived(ui.popover === 'tabmenu' ? menuAt : null)
-let dragId = $state<number | null>(null)
 
 const pinned = $derived(tabs.filter((t) => t.pinned))
 const active = $derived(tabs.find((t) => t.id === activeId))
@@ -63,8 +64,8 @@ function editGroup(e: MouseEvent, id: number) {
   ui.popover = 'groupmenu'
 }
 function dropInGroup(group: number) {
-  if (dragId !== null) act({ type: 'groupTab', id: dragId, group })
-  dragId = null
+  if (ui.dragTab !== null) act({ type: 'groupTab', id: ui.dragTab, group })
+  ui.dragTab = null
 }
 
 const act = window.boogle.tabAction
@@ -115,17 +116,45 @@ function openMenu(e: MouseEvent, tab: TabInfo) {
   menuAt = {
     tab,
     x: Math.min(e.clientX, window.innerWidth - 210),
-    y: Math.max(8, Math.min(e.clientY + 6, window.innerHeight - 330 - groups.length * 30)),
+    y: Math.max(8, Math.min(e.clientY + 6, window.innerHeight - 360 - groups.length * 30)),
   }
   ui.popover = 'tabmenu'
 }
 
 function drop(target: TabInfo) {
-  if (dragId !== null && dragId !== target.id) {
-    act({ type: 'move', id: dragId, index: tabs.findIndex((t) => t.id === target.id) })
+  if (ui.dragTab !== null && ui.dragTab !== target.id) {
+    act({ type: 'move', id: ui.dragTab, index: tabs.findIndex((t) => t.id === target.id) })
   }
-  dragId = null
+  ui.dragTab = null
 }
+
+// Resting on a tab shows its page. After the first one, the others show at once.
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewedAt = 0
+function rest(e: PointerEvent, t: TabInfo) {
+  if (!previews || ui.popover || ui.dragTab !== null || e.buttons) return
+  const node = e.currentTarget as HTMLElement
+  clearTimeout(previewTimer)
+  previewTimer = setTimeout(
+    () => {
+      if (ui.popover || !node.isConnected) return
+      const { left, top } = node.getBoundingClientRect()
+      ui.preview = { id: t.id, left, top }
+    },
+    Date.now() - previewedAt < 300 ? 0 : 450,
+  )
+}
+function unrest() {
+  clearTimeout(previewTimer)
+  if (ui.preview) previewedAt = Date.now()
+  ui.preview = null
+}
+$effect(() => {
+  if (ui.popover) unrest()
+})
+$effect(() => {
+  if (ui.preview && !tabs.some((t) => t.id === ui.preview?.id)) ui.preview = null
+})
 
 function item(fn: () => void) {
   fn()
@@ -144,15 +173,30 @@ function item(fn: () => void) {
   </span>
 {/snippet}
 
-<div class="strip" class:vertical bind:this={strip}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="strip"
+  class:vertical
+  bind:this={strip}
+  onpointerenter={() => previews && window.boogle.takePictures()}
+  onpointerdowncapture={unrest}
+  onwheel={unrest}
+>
   {#each pinned as t (t.id)}
     <button
       class="tile"
       class:active={t.id === activeId}
       class:asleep={t.asleep}
-      title={t.title}
+      title={previews ? null : t.title}
+      aria-label={t.title}
       draggable="true"
-      ondragstart={() => (dragId = t.id)}
+      ondragstart={() => {
+        unrest()
+        ui.dragTab = t.id
+      }}
+      ondragend={() => (ui.dragTab = null)}
+      onpointerenter={(e) => rest(e, t)}
+      onpointerleave={unrest}
       ondragover={(e) => e.preventDefault()}
       ondrop={() => drop(t)}
       onclick={() => act({ type: 'activate', id: t.id })}
@@ -193,12 +237,18 @@ function item(fn: () => void) {
       role="tab"
       tabindex="-1"
       aria-selected={t.id === activeId}
-      title={t.title || t.url}
+      title={previews ? null : t.title || t.url}
       in:grow={{ vertical, skip: !started }}
       out:shrink={{ vertical }}
       animate:slide
       draggable="true"
-      ondragstart={() => (dragId = t.id)}
+      ondragstart={() => {
+        unrest()
+        ui.dragTab = t.id
+      }}
+      ondragend={() => (ui.dragTab = null)}
+      onpointerenter={(e) => rest(e, t)}
+      onpointerleave={unrest}
       ondragover={(e) => e.preventDefault()}
       ondrop={() => drop(t)}
       onmousedown={(e) => e.button === 0 && act({ type: 'activate', id: t.id })}
@@ -232,6 +282,9 @@ function item(fn: () => void) {
   {@const m = menu}
   <div class="menu" use:frost style:left="{m.x}px" style:top="{m.y}px" role="menu">
     <button role="menuitem" onclick={() => item(() => act({ type: 'pin', id: m.tab.id, pinned: !m.tab.pinned }))}>{m.tab.pinned ? 'Unpin tab' : 'Pin tab'}</button>
+    {#if vertical && /^https?:/.test(m.tab.url)}
+      <button role="menuitem" onclick={() => item(() => window.boogle.launcherAction({ type: 'add', tab: m.tab.id }))}>Add to launcher</button>
+    {/if}
     <button role="menuitem" onclick={() => item(() => act({ type: 'duplicate', id: m.tab.id }))}>Duplicate</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'mute', id: m.tab.id, muted: !m.tab.muted }))}>{m.tab.muted ? 'Unmute tab' : 'Mute tab'}</button>
     <hr />
@@ -274,7 +327,7 @@ function item(fn: () => void) {
       onkeydown={(e) => e.key === 'Enter' && (ui.popover = null)}
     />
     <div class="colours" role="radiogroup" aria-label="Colour">
-      {#each GroupColour.options as c (c)}
+      {#each GROUP_COLOURS as c (c)}
         <button role="radio" aria-checked={c === g.colour} aria-label={c} title={c} style:--group="var(--group-{c})" onclick={() => act({ type: 'groupEdit', group: g.id, colour: c })}></button>
       {/each}
     </div>

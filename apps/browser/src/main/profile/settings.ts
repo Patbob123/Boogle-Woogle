@@ -1,5 +1,5 @@
 import { Settings } from '@boogle/protocol'
-import type { Db } from './db'
+import { type Db, transaction } from './db'
 
 export class SettingsStore {
   private value: Settings
@@ -33,7 +33,9 @@ export class SettingsStore {
   update(patch: Partial<Settings>): void {
     this.value = Settings.parse({ ...this.value, ...patch })
     const put = this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-    for (const [k, v] of Object.entries(this.value)) put.run(k, JSON.stringify(v))
+    transaction(this.db, () => {
+      for (const [k, v] of Object.entries(this.value)) put.run(k, JSON.stringify(v))
+    })
     this.onChange(this.value)
   }
 }

@@ -13,14 +13,21 @@ export const ui = $state<{
     | 'suggest'
     | 'siteinfo'
     | 'bookmark'
+    | 'cleaner'
     | null
   editing: boolean
   finding: boolean
   /** Left edge of the site button, where its popover opens. */
   siteAt: number
+  /** The tab the mouse rests on, and where it is. */
+  preview: { id: number; left: number; top: number } | null
+  /** The tab being dragged. */
+  dragTab: number | null
 }>({
   popover: null,
   editing: false,
   finding: false,
   siteAt: 0,
+  preview: null,
+  dragTab: null,
 })

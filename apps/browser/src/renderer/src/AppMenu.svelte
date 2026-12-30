@@ -23,6 +23,7 @@ const groups = $derived<Item[][]>([
     { icon: 'bookmarks', label: 'Bookmarks', keys: 'Ctrl+Shift+O', run: 'bookmarks' },
     { icon: 'download', label: 'Downloads', keys: 'Ctrl+J', run: 'downloads' },
     { icon: 'extension', label: 'Extensions', run: 'extensions' },
+    { icon: 'gauge', label: 'Memory and cleaner', run: 'cleaner' },
     { icon: 'trash', label: 'Delete browsing data…', keys: 'Ctrl+Shift+Del', run: 'privacy' },
     { icon: 'fire', label: 'Burn everything…', keys: 'Ctrl+Alt+B', run: 'burn' },
   ],

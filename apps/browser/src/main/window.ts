@@ -7,6 +7,8 @@ import {
   type DownloadInfo,
   type ExtensionClick,
   type FindAction,
+  type LauncherAction,
+  type LauncherItem,
   type Question,
   type Settings,
   type SiteAction,
@@ -21,6 +23,7 @@ import {
   Menu,
   nativeImage,
   net,
+  type Session,
   session,
   type WebContents,
   WebContentsView,
@@ -217,7 +220,6 @@ export class BrowserWindowController {
     this.layoutViews()
   }
 
-  /** Show the active tab's permission prompt, if it has one, and make room for it. */
   /** Ask the user something, over the whole window. The answer is the number of the button. */
   ask(question: Omit<Question, 'id'>): Promise<number> {
     return new Promise((resolve) => {
@@ -242,6 +244,7 @@ export class BrowserWindowController {
     if (question) this.chrome.webContents.focus()
   }
 
+  /** Show the active tab's permission prompt, if it has one, and make room for it. */
   private syncPrompt(): void {
     // In split view the other page may be the one that asks.
     const prompt =
@@ -418,6 +421,11 @@ export class BrowserWindowController {
     )
   }
 
+  get session(): Session {
+    const { partition } = this.deps
+    return partition ? session.fromPartition(partition) : session.defaultSession
+  }
+
   private sendBookmarks(): void {
     const { settings, bookmarks, favicons } = this.deps.profile
     const bar: BookmarksBar = {
@@ -427,6 +435,45 @@ export class BrowserWindowController {
         .map(({ id, title, url }) => ({ id, title, url, icon: url && favicons.get(url) })),
     }
     this.send(Channel.bookmarksState, bar)
+    const launcher: LauncherItem[] = this.deps.profile.launcher
+      .all()
+      .map((l) => ({ ...l, icon: favicons.get(l.url) ?? l.icon }))
+    this.send(Channel.launcherState, launcher)
+  }
+
+  launcherAction(a: LauncherAction): void {
+    const { launcher } = this.deps.profile
+    if (a.type === 'add') {
+      const tab = this.tabs.page(a.tab)
+      if (tab && isLoadable(tab.url)) launcher.add(tab.title || tab.url, tab.url, tab.icon)
+      return
+    }
+    const item = launcher.get(a.id)
+    if (!item) return
+    switch (a.type) {
+      case 'open': {
+        const open = a.newTab ? undefined : this.tabs.withSite(item.url)
+        if (open !== undefined) this.tabs.activate(open)
+        else if (a.newTab || this.tabs.active?.displayUrl)
+          this.tabs.create(item.url, { activate: !a.newTab })
+        // An empty new tab is there to be used.
+        else this.tabs.navigate(item.url)
+        break
+      }
+      case 'place':
+        launcher.place(a.id, a.before)
+        break
+      case 'menu':
+        this.popupMenu([
+          {
+            label: 'Open in new tab',
+            click: () => this.launcherAction({ type: 'open', id: a.id, newTab: true }),
+          },
+          { type: 'separator' },
+          { label: 'Remove from launcher', click: () => launcher.remove(a.id) },
+        ])
+        break
+    }
   }
 
   /** The star and Ctrl+D: bookmark the page if it isn't yet, and offer to change or remove it. */
@@ -613,6 +660,7 @@ export class BrowserWindowController {
       compact: this.sentCompact,
       zen: this.zen,
       updateReady: this.deps.engine().next !== null,
+      previews: settings.tabPreviews,
       theme: themeVars(this.deps.theme()),
     }
     this.send(Channel.layout, layout)
@@ -709,6 +757,10 @@ export class BrowserWindowController {
       case 'downloads':
         this.chrome.webContents.focus()
         this.send(Channel.downloadsOpen)
+        break
+      case 'cleaner':
+        this.chrome.webContents.focus()
+        this.send(Channel.cleanerOpen)
         break
       case 'quit':
         app.quit()

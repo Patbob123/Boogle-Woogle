@@ -9,6 +9,7 @@ import {
   type Split,
   type TabGroup,
   type TabInfo,
+  type TabPreview,
   type TabsState,
 } from '@boogle/protocol'
 import {
@@ -25,6 +26,7 @@ import type { ExtensionHost } from '../extensions/host'
 import { type AskUser, isExternal, launch, openExternal, programFor } from '../external'
 import type { Bounds } from '../layout'
 import { composeUrl, isMailProgram, isWebmail, WEBMAIL, type Webmail } from '../mail'
+import { processMemory } from '../memory'
 import type { PageBlocker } from '../net/adblock'
 import { originOf } from '../net/permissions'
 import type { SiteGuard } from '../net/site-guard'
@@ -88,6 +90,9 @@ class Tab {
   capturing = false
   /** The page looks like an article, so reader mode is on offer. */
   readable = false
+  /** What the page looked like when it was last on screen, as a data: URL. */
+  picture: string | null = null
+  pictureTimer: NodeJS.Timeout | undefined
   /** When it was last on screen. */
   shownAt = Date.now()
   /** Being asked whether it may sleep. */
@@ -100,6 +105,8 @@ class Tab {
   askingToLeave = false
   /** The user said the page can go. */
   mayLeave = false
+  /** Ends `mayLeave` if the page doesn't get away. */
+  mayLeaveTimer: NodeJS.Timeout | undefined
   /** What boogle last did to go to another page, and when. Pages note their own (leave.ts). */
   again: (() => void) | null = null
   askedAt = 0
@@ -289,6 +296,63 @@ export class TabManager {
       return [{ id, image: picture.resize({ width: 320 }).toDataURL() }]
     })
     return (await Promise.all(all)).flat()
+  }
+
+  /** Keep small pictures of the pages on screen, for the previews of their tabs. */
+  async takePictures(): Promise<void> {
+    await Promise.all(this.shown.map((t) => this.takePicture(t)))
+  }
+
+  private async takePicture(tab: Tab): Promise<void> {
+    // The new tab page is see-through, and not much to look at in small.
+    if (tab.gone || tab.pending || !tab.displayUrl) return
+    const { wc } = tab
+    const url = wc.getURL()
+    const picture = await wc.capturePage().catch(() => null)
+    if (!picture || picture.isEmpty() || tab.gone || tab.wc !== wc || wc.getURL() !== url) return
+    const small = picture.resize({
+      width: Math.min(480, picture.getSize().width),
+      quality: 'good',
+    })
+    tab.picture = `data:image/jpeg;base64,${small.toJPEG(75).toString('base64')}`
+  }
+
+  async preview(id: number): Promise<TabPreview | null> {
+    const tab = this.living.find((t) => t.id === id)
+    if (!tab) return null
+    const memory = this.memory(await processMemory()).find((m) => m.id === id)?.bytes ?? null
+    return { image: tab.picture, memory }
+  }
+
+  /** What each loaded tab uses, given that of every process. Tabs that share a process share its memory. */
+  memory(processes: Map<number, number>): { id: number; bytes: number }[] {
+    const loaded = this.living
+      .filter((t) => !t.pending)
+      .map((t) => ({
+        id: t.id,
+        // Frames of other sites have processes of their own.
+        pids: new Set(t.wc.mainFrame.framesInSubtree.map((f) => f.osProcessId)),
+      }))
+    const users = (pid: number) => loaded.filter((t) => t.pids.has(pid)).length
+    return loaded.map(({ id, pids }) => ({
+      id,
+      bytes: [...pids].reduce((sum, pid) => sum + (processes.get(pid) ?? 0) / users(pid), 0),
+    }))
+  }
+
+  /** The page of a tab, asleep or not. */
+  page(id: number): { url: string; title: string; icon: string | null } | null {
+    const tab = this.living.find((t) => t.id === id)
+    return tab ? { url: tab.displayUrl, title: tab.info().title, icon: tab.favicon } : null
+  }
+
+  /** The tab that has a site open: the active one if it does, or else the one used last. */
+  withSite(url: string): number | undefined {
+    const site = siteHost(url)
+    const found = this.living.filter((t) => site && siteHost(t.displayUrl) === site)
+    return (
+      found.find((t) => t.id === this.activeId) ?? found.sort((a, b) => b.shownAt - a.shownAt)[0]
+    )?.id
   }
 
   private byId(id: number | null): Tab | undefined {
@@ -581,7 +645,14 @@ export class TabManager {
     for (const tab of this.living) void this.sleepIfIdle(tab)
   }
 
-  private isIdle(tab: Tab): boolean {
+  /** The same, but without waiting. How many went. */
+  async sleepNow(): Promise<number> {
+    const slept = await Promise.all(this.living.map((t) => this.sleepIfIdle(t, true)))
+    return slept.filter(Boolean).length
+  }
+
+  /** `now`: it doesn't matter how long ago it was on screen. */
+  private isIdle(tab: Tab, now: boolean): boolean {
     const { wc } = tab
     const url = wc.getURL()
     return maySleep(
@@ -595,22 +666,23 @@ export class TabManager {
         devtools: wc.isDevToolsOpened(),
         shownAt: tab.shownAt,
       },
-      this.o.sleepAfter(),
-      Date.now(),
+      now ? 1 : this.o.sleepAfter(),
+      now ? Number.POSITIVE_INFINITY : Date.now(),
     )
   }
 
-  private async sleepIfIdle(tab: Tab): Promise<void> {
-    if (tab.asking || !this.isIdle(tab)) return
+  private async sleepIfIdle(tab: Tab, now = false): Promise<boolean> {
+    if (tab.asking || !this.isIdle(tab, now)) return false
     tab.asking = true
     const unsaved = await hasUnsavedInput(tab.wc)
     tab.asking = false
     // Asking took a moment: the tab may be closed, or in use again.
-    if (unsaved || !this.living.includes(tab) || !this.isIdle(tab)) return
+    if (unsaved || !this.living.includes(tab) || !this.isIdle(tab, now)) return false
     this.o.onTabReset(tab.id)
     tab.sleep()
     this.wire(tab)
     this.notify()
+    return true
   }
 
   capturing(wc: WebContents): void {
@@ -656,7 +728,9 @@ export class TabManager {
     if (closing) return this.remove(tab)
     // Should it not get away by itself, then the next try within this time will do.
     tab.mayLeave = true
-    setTimeout(() => {
+    // One still running from an earlier page would end this too soon, and the question would come twice.
+    clearTimeout(tab.mayLeaveTimer)
+    tab.mayLeaveTimer = setTimeout(() => {
       tab.mayLeave = false
     }, 5000)
     if (again) again()
@@ -1064,6 +1138,12 @@ export class TabManager {
     wc.on('did-stop-loading', () => {
       changed()
       void this.checkReadable(tab)
+      // Once the page has had a moment to draw itself.
+      clearTimeout(tab.pictureTimer)
+      if (!this.o.settings.get().tabPreviews) return
+      tab.pictureTimer = setTimeout(() => {
+        if (this.shown.includes(tab)) void this.takePicture(tab)
+      }, 700)
     })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (isMainFrame && isLoadable(url)) this.o.history?.add(url, wc.getTitle())
@@ -1076,6 +1156,7 @@ export class TabManager {
       tab.used = false
       tab.mayLeave = false
       tab.again = null
+      tab.picture = null
       if (tab.external === 'refused') tab.external = 'may ask'
       tab.playing = false
       tab.iconRun++

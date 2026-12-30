@@ -90,6 +90,10 @@ export class HistoryStore {
       ) as unknown as HistoryRow[]
   }
 
+  count(): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM visits').get() as { n: number }).n
+  }
+
   delete(url: string): void {
     this.db.prepare('DELETE FROM visits WHERE url = ?').run(url)
   }

@@ -39,6 +39,7 @@ const MIGRATIONS = [
    UPDATE bookmarks SET position = id;
    DELETE FROM settings WHERE key = 'showBookmarksBar';`,
   `CREATE TABLE site_css (host TEXT PRIMARY KEY, css TEXT NOT NULL);`,
+  `CREATE TABLE launcher (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE, icon TEXT, position INTEGER NOT NULL);`,
 ]
 
 export function openDb(file: string): Db {

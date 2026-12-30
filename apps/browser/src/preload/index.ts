@@ -6,6 +6,7 @@ import {
   type DownloadInfo,
   type ExtensionButton,
   type FindResult,
+  type LauncherItem,
   type PermissionPrompt,
   type Question,
   type TabsState,
@@ -53,6 +54,14 @@ const api: BoogleApi = {
   goToHistory: (go) => ipcRenderer.send(Channel.historyGo, go),
   onDownloads: (cb) => listen<DownloadInfo[]>(Channel.downloadsState, cb),
   onDownloadsOpen: (cb) => listen<void>(Channel.downloadsOpen, () => cb()),
+  takePictures: () => ipcRenderer.send(Channel.tabPictures),
+  getTabPreview: (id) => ipcRenderer.invoke(Channel.tabPreview, id),
+  onLauncher: (cb) => listen<LauncherItem[]>(Channel.launcherState, cb),
+  launcherAction: (action) => ipcRenderer.send(Channel.launcherAction, action),
+  onCleanerOpen: (cb) => listen<void>(Channel.cleanerOpen, () => cb()),
+  getCleanerInfo: () => ipcRenderer.invoke(Channel.cleanerInfo),
+  clean: (level) => ipcRenderer.invoke(Channel.cleanerRun, level),
+  sleepTabs: () => ipcRenderer.invoke(Channel.cleanerSleep),
   onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
 

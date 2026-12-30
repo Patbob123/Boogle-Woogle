@@ -30,6 +30,7 @@ export type Command =
   | { type: 'print' }
   | { type: 'savePdf' }
   | { type: 'downloads' }
+  | { type: 'cleaner' }
   | { type: 'quit' }
 
 const page = (path: string): Command => ({ type: 'openPage', url: `boogle://${path}` })
@@ -45,6 +46,7 @@ export const MENU: Record<MenuCommand, Command> = {
   extensions: page('extensions'),
   privacy: page('privacy'),
   burn: { type: 'burn' },
+  cleaner: { type: 'cleaner' },
   screenshot: { type: 'screenshot' },
   zoomIn: { type: 'zoom', action: 'in' },
   zoomOut: { type: 'zoom', action: 'out' },
@@ -89,6 +91,8 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'PageDown' && !i.shift) return { type: 'nextTab' }
     if (key === 'PageUp' && !i.shift) return { type: 'prevTab' }
     if (key === 'l') return { type: 'focusOmnibox' }
+    if (key === 'i' && i.shift) return { type: 'devtools' }
+    if (key === 'q' && !i.shift) return { type: 'quit' }
     if (key === 'h' && !i.shift) return { type: 'openPage', url: 'boogle://history' }
     if (key === 's' && i.shift) return { type: 'screenshot' }
     if (key === 'd' && !i.shift) return { type: 'bookmark' }

@@ -13,6 +13,7 @@ export default defineConfig({
     build: {
       // Sandboxed preloads must be a single CommonJS file with everything bundled in.
       externalizeDeps: false,
+      minify: true,
       isolatedEntries: true,
       rollupOptions: {
         input: { index: resolve('src/preload/index.ts') },
@@ -22,7 +23,10 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src/renderer'),
-    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html') } } },
+    build: {
+      minify: true,
+      rollupOptions: { input: { index: resolve('src/renderer/index.html') } },
+    },
     plugins: [svelte()],
   },
 })

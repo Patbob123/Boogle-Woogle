@@ -243,6 +243,7 @@ export function settingsHtml(p: SettingsPage): string {
           [28, 'Strong'],
         ])}
         ${toggle('showBookmarksBar', 'Show the bookmarks bar', 'Ctrl+Shift+B')}
+        ${toggle('tabPreviews', 'Tab previews', 'Rest the mouse on a tab to see its page and how much memory it uses', 'hover picture thumbnail memory')}
         ${toggle('compact', 'Compact mode', 'Hide the bars until the mouse reaches their edge of the window (Ctrl+Alt+C)')}
         ${toggle('zen', 'Zen Mode', 'Tabs, address and buttons in a sidebar, like Zen Browser (Ctrl+Alt+Z)', 'vertical tabs')}
         ${pick('zenSide', 'Side of the Zen Mode sidebar', [

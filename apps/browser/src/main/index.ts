@@ -2,11 +2,13 @@ import { join } from 'node:path'
 import {
   BookmarkAction,
   Channel,
+  CleanLevel,
   DownloadAction,
   ExtensionClick,
   FindAction,
   HistoryDirection,
   HistoryGo,
+  LauncherAction,
   MenuCommand,
   NavAction,
   NavigateRequest,
@@ -23,6 +25,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
+  Menu,
   nativeTheme,
   net,
   type Session,
@@ -30,6 +33,7 @@ import {
   type WebContents,
 } from 'electron'
 import { z } from 'zod'
+import { type CleanerDeps, clean, cleanerInfo } from './cleaner'
 import { DownloadManager } from './downloads/download-manager'
 import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
@@ -412,6 +416,37 @@ handle(Channel.questionAnswer, QuestionAnswer, (w, a) => w.answerQuestion(a.id, 
 handle(Channel.siteAction, SiteAction, (w, a) => void w.siteAction(a))
 ipcMain.handle(Channel.backdrop, (event) => from(event)?.tabs.pictures() ?? [])
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
+handle(Channel.tabPictures, z.undefined(), (w) => void w.tabs.takePictures())
+handle(Channel.launcherAction, LauncherAction, (w, a) => w.launcherAction(a))
+ipcMain.handle(Channel.tabPreview, (event, payload: unknown) => {
+  const id = z.number().int().safeParse(payload)
+  return (id.success && from(event)?.tabs.preview(id.data)) || null
+})
+
+const cleanerFor = (w: BrowserWindowController): CleanerDeps => ({
+  session: w.session,
+  profile: w.private ? null : profile,
+  tabs: w.tabs,
+  downloads: {
+    finished: () => downloads.finished(),
+    clear: () => downloads.act({ type: 'clear', id: 0 }),
+  },
+  ask: (q) => w.ask(q),
+})
+ipcMain.handle(Channel.cleanerInfo, (event) => {
+  const w = from(event)
+  return w ? cleanerInfo(cleanerFor(w)) : null
+})
+ipcMain.handle(Channel.cleanerRun, (event, payload: unknown) => {
+  const w = from(event)
+  const level = CleanLevel.safeParse(payload)
+  return w && level.success ? clean(cleanerFor(w), level.data) : null
+})
+ipcMain.handle(Channel.cleanerSleep, async (event) => {
+  if (!from(event)) return 0
+  const slept = await Promise.all([...windows].map((w) => w.tabs.sleepNow()))
+  return slept.reduce((a, b) => a + b, 0)
+})
 handle(Channel.menuCommand, MenuCommand, (w, c) => w.runCommand(MENU[c]))
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
 handle(Channel.windowControl, WindowControl, (w, action) => {
@@ -458,6 +493,10 @@ function open(launch: Launch): void {
   if (target.win.isMinimized()) target.win.restore()
   target.win.focus()
 }
+
+// Electron's own menu is invisible here, but its shortcuts work on whatever has the keyboard: Ctrl+Shift+I
+// opened the developer tools on boogle's bars. All shortcuts are in tabs/shortcuts.ts.
+Menu.setApplicationMenu(null)
 
 app.whenReady().then(async () => {
   lists = new Adblock(join(app.getPath('userData'), 'adblock.bin'), buildEngine)

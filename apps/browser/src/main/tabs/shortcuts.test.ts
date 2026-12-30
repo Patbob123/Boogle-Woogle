@@ -20,6 +20,12 @@ describe('shortcutFor', () => {
     expect(shortcutFor(k('Tab', { control: true, shift: true }))).toEqual({ type: 'prevTab' })
     expect(shortcutFor(k('3', { control: true }))).toEqual({ type: 'gotoTab', n: 3 })
   })
+  it('opens the developer tools and quits', () => {
+    expect(shortcutFor(k('F12'))).toEqual({ type: 'devtools' })
+    expect(shortcutFor(k('I', { control: true, shift: true }))).toEqual({ type: 'devtools' })
+    expect(shortcutFor(k('i', { control: true }))).toBeNull()
+    expect(shortcutFor(k('q', { control: true }))).toEqual({ type: 'quit' })
+  })
   it('maps navigation', () => {
     expect(shortcutFor(k('ArrowLeft', { alt: true }))).toEqual({ type: 'nav', action: 'back' })
     expect(shortcutFor(k('F5'))).toEqual({ type: 'nav', action: 'reload' })

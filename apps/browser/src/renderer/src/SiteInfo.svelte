@@ -1,5 +1,5 @@
 <script lang="ts">
-import { PermissionKind, type SiteInfo } from '@boogle/protocol'
+import { PERMISSION_KINDS, type PermissionKind, type SiteInfo } from '@boogle/protocol'
 import { cubicOut } from 'svelte/easing'
 import { fly } from 'svelte/transition'
 import { PERMISSIONS } from '../../permissions'
@@ -118,7 +118,7 @@ function done(run: () => void) {
             </p>
             {#if secure}<p>That says nothing about who runs the site, so check the address too.</p>{/if}
           {:else if view === 'settings'}
-            {#each PermissionKind.options as kind, i (kind)}
+            {#each PERMISSION_KINDS as kind, i (kind)}
               {@const { label, icon } = PERMISSIONS[kind]}
               {@const now = permissions.find((p) => p.kind === kind)?.allow ?? null}
               <div class="row" style:--i={i} role="radiogroup" aria-label={label}>
@@ -136,7 +136,7 @@ function done(run: () => void) {
                 <Icon name="reload" /><span>Reload the page to use this</span>
               </button>
             {/if}
-            <button class="row" style:--i={PermissionKind.options.length} onclick={() => done(() => act({ type: 'settings', origin }))}>
+            <button class="row" style:--i={PERMISSION_KINDS.length} onclick={() => done(() => act({ type: 'settings', origin }))}>
               <Icon name="tune" /><span>Open in Settings</span><Icon name="external" />
             </button>
           {:else if view === 'css'}

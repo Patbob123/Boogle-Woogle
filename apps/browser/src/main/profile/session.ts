@@ -25,6 +25,8 @@ export type SavedWindow = z.infer<typeof SavedWindow>
 export class SessionStore {
   private timer: NodeJS.Timeout | null = null
   private frozen = false
+  /** What is on disk. Most changes to tabs, like loading or a count, change nothing that is saved. */
+  private saved = ''
 
   constructor(
     private readonly db: Db,
@@ -68,8 +70,9 @@ export class SessionStore {
     const windows = this.snapshot()
     // No normal windows left (only private ones, or none): keep what was saved last.
     if (!windows.length) return
-    this.db
-      .prepare('INSERT OR REPLACE INTO session (id, value) VALUES (1, ?)')
-      .run(JSON.stringify(windows))
+    const value = JSON.stringify(windows)
+    if (value === this.saved) return
+    this.db.prepare('INSERT OR REPLACE INTO session (id, value) VALUES (1, ?)').run(value)
+    this.saved = value
   }
 }

@@ -1,40 +1,5 @@
 import { z } from 'zod'
-
-/** Channel names for chrome UI <-> main process IPC. The only place they are defined. */
-export const Channel = {
-  navigate: 'tab:navigate',
-  tabsState: 'tabs:state',
-  tabAction: 'tabs:action',
-  navAction: 'nav:action',
-  focusOmnibox: 'ui:focus-omnibox',
-  overlay: 'ui:overlay',
-  downloadsState: 'downloads:state',
-  downloadAction: 'downloads:action',
-  findAction: 'find:action',
-  findResult: 'find:result',
-  findOpen: 'find:open',
-  historyList: 'nav:history',
-  historyGo: 'nav:history-go',
-  windowControl: 'window:control',
-  layout: 'window:layout',
-  menuCommand: 'ui:menu-command',
-  downloadsOpen: 'downloads:open',
-  bookmarksState: 'bookmarks:state',
-  bookmarkPage: 'bookmarks:page',
-  bookmarkAction: 'bookmarks:action',
-  bookmarkEdit: 'bookmarks:edit',
-  suggest: 'omnibox:suggest',
-  permissionPrompt: 'permission:prompt',
-  permissionAnswer: 'permission:answer',
-  siteInfo: 'site:info',
-  backdrop: 'ui:backdrop',
-  siteAction: 'site:action',
-  extensionButtons: 'extensions:buttons',
-  extensionClick: 'extensions:click',
-  storeAdd: 'extensions:store-add',
-  question: 'ui:question',
-  questionAnswer: 'ui:question-answer',
-} as const
+import { GROUP_COLOURS, PERMISSION_KINDS } from './names'
 
 export const NavigateRequest = z.object({
   url: z.string().min(1).max(8192),
@@ -45,6 +10,57 @@ export type NavigateRequest = z.infer<typeof NavigateRequest>
 export interface Backdrop {
   id: number
   image: string
+}
+
+/** What shows when the mouse rests on a tab. */
+export interface TabPreview {
+  /** A data: URL; null if the page hasn't been on screen since it loaded. */
+  image: string | null
+  /** Bytes of memory its page uses; null when it isn't loaded. */
+  memory: number | null
+}
+
+/** The buttons for favourite sites at the top of Zen Mode's sidebar. */
+export interface LauncherItem {
+  id: number
+  title: string
+  url: string
+  icon: string | null
+}
+
+export const LauncherAction = z.discriminatedUnion('type', [
+  /** Goes to the tab that has the site open, if there is one. */
+  z.object({ type: z.literal('open'), id: z.number().int(), newTab: z.boolean() }),
+  z.object({ type: z.literal('menu'), id: z.number().int() }),
+  /** Add the page of a tab. */
+  z.object({ type: z.literal('add'), tab: z.number().int() }),
+  z.object({
+    type: z.literal('place'),
+    id: z.number().int(),
+    before: z.number().int().nullable(),
+  }),
+])
+export type LauncherAction = z.infer<typeof LauncherAction>
+
+/**
+ * How much the cleaner erases. min: saved copies of files and the list of downloads. med: history as well.
+ * max: cookies and site data too, which signs the user out everywhere.
+ */
+export const CleanLevel = z.enum(['min', 'med', 'max'])
+export type CleanLevel = z.infer<typeof CleanLevel>
+
+export interface CleanerInfo {
+  /** Bytes that all of boogle uses, and that the computer has. */
+  memory: number
+  computer: number
+  /** This window's loaded tabs, the biggest first. */
+  tabs: { id: number; bytes: number }[]
+  /** Bytes of saved files. */
+  cache: number
+  cookies: number
+  /** Visits in the history; null in a private window, which has none. */
+  history: number | null
+  downloads: number
 }
 
 /** Something the user has to decide before anything else in the window. */
@@ -88,6 +104,8 @@ export const WindowLayout = z.object({
   zen: z.enum(['left', 'right']).nullable(),
   /** The browser engine has a newer version, which mostly means security fixes. */
   updateReady: z.boolean(),
+  /** Show a picture of the page when the mouse rests on a tab. */
+  previews: z.boolean(),
   /** CSS variables with the theme's colours. */
   theme: z.record(z.string(), z.string()),
 })
@@ -117,16 +135,7 @@ export const TabInfo = z.object({
 })
 export type TabInfo = z.infer<typeof TabInfo>
 
-export const GroupColour = z.enum([
-  'pink',
-  'purple',
-  'blue',
-  'cyan',
-  'green',
-  'yellow',
-  'orange',
-  'red',
-])
+export const GroupColour = z.enum(GROUP_COLOURS)
 export type GroupColour = z.infer<typeof GroupColour>
 
 export const TabGroup = z.object({
@@ -225,6 +234,7 @@ export const MenuCommand = z.enum([
   'extensions',
   'privacy',
   'burn',
+  'cleaner',
   'screenshot',
   'zoomIn',
   'zoomOut',
@@ -364,14 +374,7 @@ export const Suggestion = z.object({
 })
 export type Suggestion = z.infer<typeof Suggestion>
 
-export const PermissionKind = z.enum([
-  'camera',
-  'microphone',
-  'geolocation',
-  'notifications',
-  'clipboard',
-  'fullscreen',
-])
+export const PermissionKind = z.enum(PERMISSION_KINDS)
 export type PermissionKind = z.infer<typeof PermissionKind>
 
 export const PermissionPrompt = z.object({
@@ -477,6 +480,17 @@ export interface BoogleApi {
   getHistory(direction: HistoryDirection): Promise<HistoryEntry[]>
   goToHistory(go: HistoryGo): void
   onDownloads(cb: (list: DownloadInfo[]) => void): () => void
+  /** The mouse is on its way to the tabs: take pictures of the pages on screen, for their previews. */
+  takePictures(): void
+  getTabPreview(id: number): Promise<TabPreview | null>
+  onLauncher(cb: (items: LauncherItem[]) => void): () => void
+  launcherAction(action: LauncherAction): void
+  onCleanerOpen(cb: () => void): () => void
+  getCleanerInfo(): Promise<CleanerInfo | null>
+  /** The bytes it freed on disk; null if the user changed their mind. */
+  clean(level: CleanLevel): Promise<number | null>
+  /** Put every background tab to sleep that can. How many did. */
+  sleepTabs(): Promise<number>
   /** Show the list of downloads. */
   onDownloadsOpen(cb: () => void): () => void
 }

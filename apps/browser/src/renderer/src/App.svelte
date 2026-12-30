@@ -4,6 +4,7 @@ import type {
   DownloadInfo,
   ExtensionButton,
   HistoryEntry,
+  LauncherItem,
   NavAction,
   PermissionPrompt,
   Question as QuestionInfo,
@@ -17,14 +18,17 @@ import { splitCards } from '../../split'
 import AppMenu from './AppMenu.svelte'
 import BookmarkEditor from './BookmarkEditor.svelte'
 import Bookmarks from './Bookmarks.svelte'
+import Cleaner from './Cleaner.svelte'
 import Downloads from './Downloads.svelte'
 import { tintPath } from './display'
 import FindBar from './FindBar.svelte'
 import { dropFrost, frost, takeFrost } from './frost'
 import Icon from './Icon.svelte'
+import Launcher from './Launcher.svelte'
 import Omnibox from './Omnibox.svelte'
 import Question from './Question.svelte'
 import SiteInfo from './SiteInfo.svelte'
+import TabPreview from './TabPreview.svelte'
 import TabStrip from './TabStrip.svelte'
 import { ui } from './ui.svelte'
 
@@ -50,10 +54,12 @@ let layout = $state<WindowLayout>({
   compact: false,
   zen: null,
   updateReady: false,
+  previews: false,
   theme: {},
 })
 let question = $state<QuestionInfo | null>(null)
 let prompt = $state<PermissionPrompt | null>(null)
+let launcher = $state<LauncherItem[]>([])
 let downloads = $state<DownloadInfo[]>([])
 let buttons = $state<ExtensionButton[]>([])
 let omnibox = $state<{ focus(): void }>()
@@ -85,6 +91,12 @@ $effect(() => {
     }),
     window.boogle.onBookmarks((b) => {
       bar = b
+    }),
+    window.boogle.onLauncher((l) => {
+      launcher = l
+    }),
+    window.boogle.onCleanerOpen(() => {
+      ui.popover = 'cleaner'
     }),
     window.boogle.onDownloadsOpen(() => {
       ui.popover = 'downloads'
@@ -215,7 +227,9 @@ function showReload() {
 
 // Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
-  window.boogle.setOverlay(ui.popover !== null || peek || onGap || resizing || question !== null)
+  window.boogle.setOverlay(
+    ui.popover !== null || ui.preview !== null || peek || onGap || resizing || question !== null,
+  )
 })
 // Frosted popovers need a picture of what is behind them.
 const frosted = $derived(layout.menuOpacity < 100 && (ui.popover !== null || question !== null))
@@ -297,7 +311,7 @@ $effect(() => {
           {/each}
         </div>
       {/if}
-      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} groups={tabsState.groups} />
+      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} groups={tabsState.groups} previews={layout.previews} />
     </header>
     <div class="toolbar">
       <div class="nav">
@@ -381,6 +395,9 @@ $effect(() => {
           }}><Icon name="menu" /></button>
       </div>
     </div>
+    {#if layout.zen}
+      <Launcher items={launcher} tabs={tabsState.tabs} {active} />
+    {/if}
     {#if bar.visible}
       <Bookmarks items={bar.items} />
     {/if}
@@ -396,6 +413,8 @@ $effect(() => {
   {/if}
   <BookmarkEditor />
   <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} />
+  <Cleaner tabs={tabsState.tabs} isPrivate={layout.private} />
+  <TabPreview tabs={tabsState.tabs} shown={cards.map((c) => c.tab?.id)} zen={layout.zen} {width} {height} />
   <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'reload'}
     <div class="hist reload" role="menu" use:frost>
@@ -592,7 +611,7 @@ $effect(() => {
     box-sizing: border-box;
     padding: var(--gap) 0;
     display: grid;
-    grid-template: 42px 34px auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
+    grid-template: 42px 34px auto auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
     -webkit-app-region: drag;
   }
   .zen.left .bars {
@@ -638,17 +657,21 @@ $effect(() => {
   .zen :global(.blocked) {
     display: none;
   }
-  .zen :global(.bookmarks) {
+  .zen :global(.launcher) {
     grid-area: 3 / 1 / auto / span 2;
+    margin: 8px calc(8px + var(--gap-right)) 2px calc(8px + var(--gap-left));
+  }
+  .zen :global(.bookmarks) {
+    grid-area: 4 / 1 / auto / span 2;
     margin-top: 4px;
     padding: 0 calc(8px + var(--gap-right)) 0 calc(8px + var(--gap-left));
   }
   .zen :global(.strip) {
-    grid-area: 4 / 1 / auto / span 2;
+    grid-area: 5 / 1 / auto / span 2;
     margin-top: 4px;
   }
   .zen .right {
-    grid-area: 5 / 1 / auto / span 2;
+    grid-area: 6 / 1 / auto / span 2;
     flex-wrap: wrap;
     padding: 6px calc(8px + var(--gap-right)) 8px calc(8px + var(--gap-left));
   }
