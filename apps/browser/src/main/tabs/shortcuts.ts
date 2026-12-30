@@ -20,6 +20,7 @@ export type Command =
   | { type: 'bookmark' }
   | { type: 'bookmarksBar' }
   | { type: 'compact' }
+  | { type: 'zen' }
   | { type: 'reader' }
   | { type: 'pip' }
   | { type: 'print' }
@@ -50,6 +51,7 @@ export const MENU: Record<MenuCommand, Command> = {
   pip: { type: 'pip' },
   bookmarksBar: { type: 'bookmarksBar' },
   compact: { type: 'compact' },
+  zen: { type: 'zen' },
   settings: page('settings'),
   about: page('settings/about'),
   quit: { type: 'quit' },
@@ -69,6 +71,7 @@ export function shortcutFor(i: KeyInput): Command | null {
   const key = i.key.length === 1 ? i.key.toLowerCase() : i.key
   if (i.control && i.alt && !i.shift && key === 'r') return { type: 'reader' }
   if (i.control && i.alt && !i.shift && key === 'c') return { type: 'compact' }
+  if (i.control && i.alt && !i.shift && key === 'z') return { type: 'zen' }
   if (i.control && !i.alt) {
     if (key === 'p') return { type: i.shift ? 'pip' : 'print' }
     if (key === 't') return i.shift ? { type: 'reopenTab' } : { type: 'newTab' }

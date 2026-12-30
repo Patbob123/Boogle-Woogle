@@ -1,53 +1,6 @@
 import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
-
-export function esc(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  )
-}
-
-export const CSS = `
-  :root{--field:color-mix(in srgb,var(--text) 8%,transparent);--field-hover:color-mix(in srgb,var(--text) 14%,transparent);
-    --muted:color-mix(in srgb,var(--text) 65%,transparent)}
-  html,body{min-height:100%;margin:0}
-  body{background:var(--tint-solid);color:var(--text);font:14px system-ui,sans-serif}
-  main{width:min(760px,90vw);margin:0 auto;padding:34px 0 60px}
-  h1{font-weight:500;font-size:22px;margin:0 0 20px}
-  h2{font-weight:500;font-size:13px;margin:26px 0 8px;color:var(--muted)}
-  a{color:inherit;text-decoration:none}
-  input,select,button{font:inherit;color:inherit;border:1px solid var(--field-hover);
-    border-radius:999px;background:var(--field);outline:none}
-  input[type=search],input[type=text],input[type=url],select{height:34px;padding:0 16px}
-  input:focus,select:focus{border-color:var(--accent)}
-  option{background:var(--tint-solid)}
-  input[type=checkbox]{accent-color:var(--accent)}
-  button{padding:6px 14px}
-  button:hover{background:var(--field-hover)}
-  .search input{width:100%;box-sizing:border-box}
-  .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px}
-  .row:hover{background:var(--field)}
-  .row a{display:flex;flex-direction:column;flex:1;min-width:0}
-  .row a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .muted{color:var(--muted);font-size:12px}
-  .row button{padding:3px 10px;font-size:12px}
-  details summary{list-style:none;cursor:pointer;font-size:12px;padding:3px 10px;border-radius:999px;background:var(--field)}
-  details[open]{flex-basis:100%}
-  details form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-  .bm{flex-wrap:wrap}
-  .bar{display:flex;gap:8px;margin-top:22px}
-  .field{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0}
-`
-
-function layout(title: string, body: string): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${CSS}</style></head>
-<body><main>${body}</main></body></html>`
-}
-
-export const hidden = (name: string, value: string | number) =>
-  `<input type="hidden" name="${name}" value="${esc(String(value))}">`
+import { esc, hidden, shell } from './shell'
 
 /** A form that posts one action back to the internal page it is on. */
 function form(token: string, action: string, inner: string, path = ''): string {
@@ -69,8 +22,8 @@ export function historyHtml(token: string, query: string, rows: HistoryRow[]): s
       <a href="${esc(r.url)}"><span>${esc(r.title || r.url)}</span><span class="muted">${esc(r.url)}</span></a>
       ${form(token, 'history.delete', `${hidden('url', r.url)}<button>Remove</button>`)}</div>`
   }
-  return layout(
-    'History',
+  return shell(
+    'history',
     `<h1>History</h1>
     <form class="search" method="get" action="/">
     <input type="search" name="q" value="${esc(query)}" placeholder="Search history" autofocus></form>
@@ -117,12 +70,13 @@ export function bookmarksHtml(token: string, all: Bookmark[]): string {
         )}</details></div>`
     })
     .join('')
-  return layout(
-    'Bookmarks',
+  return shell(
+    'bookmarks',
     `<h1>Bookmarks</h1>${rows || '<p class="muted">Nothing here yet. Ctrl+D bookmarks the page you are on.</p>'}
     <h2>New folder</h2>
     ${form(token, 'bookmarks.folder', `<input type="text" name="title" placeholder="Folder name" required> ${picker(null)} <button>Create</button>`)}
-    <div class="bar">${form(token, 'bookmarks.import', '<button>Import from an HTML file…</button>')}</div>`,
+    <h2>Import</h2>
+    <div class="bar"><a class="button" href="boogle://settings/import">Import from another browser</a>${form(token, 'bookmarks.import', '<button>Import from an HTML file…</button>')}</div>`,
   )
 }
 
@@ -136,8 +90,8 @@ export function privacyHtml(token: string, sites: { domain: string; cookies: num
       ${form(token, 'site.remove', `${hidden('domain', s.domain)}<button>Remove</button>`)}</div>`,
     )
     .join('')
-  return layout(
-    'Cookies and browsing data',
+  return shell(
+    'privacy',
     `<h1>Clear browsing data</h1>${form(
       token,
       'data.clear',
@@ -152,6 +106,7 @@ export function privacyHtml(token: string, sites: { domain: string; cookies: num
       <p><button>Clear</button></p>`,
     )}
     <h2>Cookies by site</h2>${rows || '<p class="muted">No cookies.</p>'}`,
+    { title: 'Cookies and browsing data' },
   )
 }
 
@@ -185,8 +140,8 @@ export function extensionsHtml(
         ${form(token, 'extensions.remove', `${hidden('path', x.path)}<button>Remove</button>`)}</div>`
     })
     .join('')
-  return layout(
-    'Extensions',
+  return shell(
+    'extensions',
     `<h1>Extensions</h1>${rows || '<p class="muted">No extensions yet.</p>'}
     <div class="bar">${form(token, 'extensions.add', '<button>Add an unpacked extension…</button>')}</div>
     <p class="muted">To add one from the <a href="https://chromewebstore.google.com/" style="text-decoration:underline">Chrome Web Store</a>,

@@ -50,6 +50,8 @@ export const WindowLayout = z.object({
   opacity: z.number(),
   /** Compact mode is hiding the bars: they only show, over the page, when asked for. */
   compact: z.boolean(),
+  /** Zen Mode: the bars are a sidebar on this side. */
+  zen: z.enum(['left', 'right']).nullable(),
   /** The browser engine has a newer version, which mostly means security fixes. */
   updateReady: z.boolean(),
   /** CSS variables with the theme's colours. */
@@ -144,6 +146,7 @@ export const MenuCommand = z.enum([
   'pip',
   'bookmarksBar',
   'compact',
+  'zen',
   'settings',
   'about',
   'quit',

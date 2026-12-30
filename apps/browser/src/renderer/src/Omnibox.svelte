@@ -185,11 +185,11 @@ function submit(e: SubmitEvent) {
 <style>
   .suggestions {
     position: fixed;
-    top: 74px;
-    left: 50%;
-    transform: translateX(-50%);
+    top: var(--under-address, 74px);
+    left: var(--suggest-left, 50%);
+    transform: var(--suggest-shift, translateX(-50%));
     z-index: 10;
-    width: min(640px, calc(100% - 24px));
+    width: var(--suggest-width, min(640px, calc(100% - 24px)));
     box-sizing: border-box;
     padding: 5px;
     border: 1px solid var(--border);

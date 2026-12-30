@@ -137,7 +137,7 @@ function done(run: () => void) {
 <style>
   .pop {
     position: fixed;
-    top: 74px;
+    top: var(--under-address, 74px);
     z-index: 10;
     width: 310px;
     box-sizing: content-box;

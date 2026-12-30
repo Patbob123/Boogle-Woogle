@@ -4,7 +4,8 @@ import Icon from './Icon.svelte'
 import { duration, grow, shrink, slide } from './motion'
 import { ui } from './ui.svelte'
 
-let { tabs, activeId }: { tabs: TabInfo[]; activeId: number | null } = $props()
+let { tabs, activeId, vertical }: { tabs: TabInfo[]; activeId: number | null; vertical: boolean } =
+  $props()
 
 let menuAt = $state<{ tab: TabInfo; x: number; y: number } | null>(null)
 const menu = $derived(ui.popover === 'tabmenu' ? menuAt : null)
@@ -24,22 +25,29 @@ $effect(() => {
 // The highlight glides from the tab that was active to the one that is now.
 let strip = $state<HTMLElement>()
 let lastId: number | null = null
-let lastLeft = 0
+let last = { left: 0, top: 0, vertical: false }
 $effect(() => {
   const id = activeId
   const tab = strip?.querySelector<HTMLElement>('.active')
   if (!tab || id === null) return
-  const left = tab.offsetLeft
-  if (lastId !== null && lastId !== id) {
+  const { offsetLeft: left, offsetTop: top } = tab
+  if (lastId !== null && lastId !== id && last.vertical === vertical) {
     tab
       .querySelector('.pill')
-      ?.animate([{ transform: `translateX(${lastLeft - left}px)` }, { transform: 'none' }], {
-        duration: duration(180),
-        easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-      })
+      ?.animate(
+        [
+          { transform: `translate(${last.left - left}px, ${last.top - top}px)` },
+          { transform: 'none' },
+        ],
+        {
+          duration: duration(180),
+          easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+        },
+      )
   }
+  if (vertical && lastId !== id) tab.scrollIntoView({ block: 'nearest' })
   lastId = id
-  lastLeft = left
+  last = { left, top, vertical }
 })
 
 function onAuxClick(e: MouseEvent, t: TabInfo) {
@@ -51,7 +59,11 @@ function onAuxClick(e: MouseEvent, t: TabInfo) {
 
 function openMenu(e: MouseEvent, tab: TabInfo) {
   e.preventDefault()
-  menuAt = { tab, x: Math.min(e.clientX, window.innerWidth - 170), y: e.clientY + 6 }
+  menuAt = {
+    tab,
+    x: Math.min(e.clientX, window.innerWidth - 170),
+    y: Math.min(e.clientY + 6, window.innerHeight - 170),
+  }
   ui.popover = 'tabmenu'
 }
 
@@ -79,7 +91,7 @@ function item(fn: () => void) {
   </span>
 {/snippet}
 
-<div class="strip" bind:this={strip}>
+<div class="strip" class:vertical bind:this={strip}>
   {#each pinned as t (t.id)}
     <button
       class="tile"
@@ -108,8 +120,8 @@ function item(fn: () => void) {
       tabindex="-1"
       aria-selected={t.id === activeId}
       title={t.title || t.url}
-      in:grow={{ skip: !started }}
-      out:shrink
+      in:grow={{ vertical, skip: !started }}
+      out:shrink={{ vertical }}
       animate:slide
       draggable="true"
       ondragstart={() => (dragId = t.id)}
@@ -138,7 +150,7 @@ function item(fn: () => void) {
       ><Icon name="close" size={12} /></button>
     </div>
   {/each}
-  <button class="new" aria-label="New tab" onclick={() => act({ type: 'new' })}><Icon name="plus" /></button>
+  <button class="new" aria-label="New tab" onclick={() => act({ type: 'new' })}><Icon name="plus" />{#if vertical}<span>New tab</span>{/if}</button>
 </div>
 
 {#if menu}
@@ -305,6 +317,55 @@ function item(fn: () => void) {
     padding: 0;
     flex: none;
     font-size: 17px;
+  }
+  /* In Zen Mode's sidebar: pinned tabs as a grid of tiles, the others as rows below it. Rows are as wide
+     as the sidebar, so the side edge of the screen is always on one. */
+  .vertical {
+    --shape: 2px 8px;
+    position: relative;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    padding: 0;
+    overflow: hidden auto;
+    scrollbar-width: none;
+  }
+  .vertical :is(.tab, .new) {
+    flex: 0 0 100%;
+    height: 36px;
+    box-sizing: border-box;
+    padding: 0 14px 0 19px;
+  }
+  .vertical :is(.tab, .new, .tile)::before,
+  .vertical .pill {
+    border-radius: 10px;
+  }
+  .vertical .tile {
+    --shape: 3px;
+    flex: 1 0 46px;
+    max-width: 78px;
+    height: 44px;
+  }
+  .vertical .tile::before {
+    background: var(--surface);
+  }
+  .vertical .tile:first-child {
+    margin-left: 5px;
+  }
+  .vertical .gap {
+    flex-basis: 100%;
+    height: 8px;
+  }
+  .vertical .new {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: inherit;
+  }
+  .vertical .new > :global(svg) {
+    margin: 0;
+  }
+  .vertical :is(.tab, .new)::after {
+    display: none;
   }
   .menu {
     position: fixed;

@@ -25,7 +25,14 @@ import {
 } from 'electron'
 import type { ExtensionHost } from './extensions/host'
 import { ExtensionPopup } from './extensions/popup'
-import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
+import {
+  BOOKMARKS_BAR_HEIGHT,
+  CARD_RADIUS,
+  PROMPT_HEIGHT,
+  pageBounds,
+  type Side,
+  ZEN_FOOTER,
+} from './layout'
 import type { PageBlocker } from './net/adblock'
 import type { EngineState } from './net/engine-update'
 import { originOf, PromptQueue } from './net/permissions'
@@ -127,10 +134,10 @@ export class BrowserWindowController {
         const [w = 0, h = 0] = this.win.getContentSize()
         const fullscreen = this.win.isFullScreen()
         const extra =
-          (deps.profile.settings.get().showBookmarksBar ? BOOKMARKS_BAR_HEIGHT : 0) +
+          (deps.profile.settings.get().showBookmarksBar && !this.zen ? BOOKMARKS_BAR_HEIGHT : 0) +
           (this.shownPrompt !== null ? PROMPT_HEIGHT : 0)
         return {
-          ...pageBounds(w, h, fullscreen, extra, this.compact),
+          ...pageBounds(w, h, fullscreen, extra, this.compact, this.zen),
           radius: fullscreen ? 0 : CARD_RADIUS,
         }
       },
@@ -214,6 +221,12 @@ export class BrowserWindowController {
     )
   }
 
+  /** The side the sidebar is on in Zen Mode. */
+  private get zen(): Side | null {
+    const { zen, zenSide } = this.deps.profile.settings.get()
+    return zen ? zenSide : null
+  }
+
   private syncCompact(): void {
     if (this.compact === this.sentCompact) return
     this.sendLayout()
@@ -236,7 +249,9 @@ export class BrowserWindowController {
   clickExtension(c: ExtensionClick): void {
     const wc = this.tabs.active?.wc
     if (!this.deps.extensions || !wc) return
-    if (c.button === 'menu') this.deps.extensions.contextMenu(wc, c.id, c.right)
+    // In Zen Mode the buttons are at the bottom.
+    const y = this.zen ? (this.win.getContentSize()[1] ?? 0) - ZEN_FOOTER : undefined
+    if (c.button === 'menu') this.deps.extensions.contextMenu(wc, c.id, c.right, y)
     // Pressing the button already took focus from its open popup and closed it: don't reopen it.
     else if (this.lastPopup.id !== c.id || Date.now() - this.lastPopup.closedAt > 300)
       this.deps.extensions.click(wc, c.id, c.right)
@@ -254,6 +269,7 @@ export class BrowserWindowController {
       extensionId,
       url,
       right,
+      up: this.zen !== null,
       openTab: (u) => {
         if (isLoadable(u) || isExtensionPage(u)) this.tabs.create(u)
       },
@@ -515,6 +531,7 @@ export class BrowserWindowController {
       private: this.private,
       opacity: this.deps.profile.settings.get().windowOpacity,
       compact: this.sentCompact,
+      zen: this.zen,
       updateReady: this.deps.engine().next !== null,
       theme: themeVars(this.deps.theme()),
     }
@@ -576,6 +593,11 @@ export class BrowserWindowController {
       case 'compact': {
         const { settings } = this.deps.profile
         settings.update({ compact: !settings.get().compact })
+        break
+      }
+      case 'zen': {
+        const { settings } = this.deps.profile
+        settings.update({ zen: !settings.get().zen })
         break
       }
       case 'reader':

@@ -1558,7 +1558,22 @@ test('the menu, settings in sections with a search, and importing from Brave', a
     await box.fill('')
     await expect(settings.locator('#compact')).toBeVisible()
 
-    await settings.getByRole('link', { name: 'Get started' }).click()
+    // The pages next to the settings have the same sidebar, so there is always a way back.
+    const sidebar = settings.getByRole('navigation', { name: 'Settings' })
+    for (const name of ['History', 'Extensions', 'Bookmarks']) {
+      await sidebar.getByRole('link', { name }).click()
+      await expect(settings.getByRole('heading', { name, exact: true })).toBeVisible()
+      await expect(sidebar.locator('[aria-current]')).toHaveText(name)
+      await shot(settings, `page-${name}`)
+    }
+    await settings.getByRole('link', { name: 'Import from another browser' }).click()
+    await expect(settings.getByRole('heading', { name: 'Import', exact: true })).toBeVisible()
+    await sidebar.getByRole('link', { name: 'Privacy' }).click()
+    await settings.getByRole('link', { name: 'Cookies and browsing data' }).click()
+    await expect(sidebar.locator('[aria-current]')).toHaveText('Privacy and security')
+    await shot(settings, 'page-privacy')
+
+    await sidebar.getByRole('link', { name: 'Get started' }).click()
     await settings.getByRole('link', { name: 'Import bookmarks and settings' }).click()
     await settings.getByRole('button', { name: 'Import' }).click()
     await expect(settings.getByRole('status')).toContainText(
@@ -1707,6 +1722,115 @@ test('a boogle that hung while quitting is ended, so pages keep their storage', 
     }
   } finally {
     oldProcess.kill('SIGKILL')
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('Zen Mode puts the bars in a sidebar, on either side, also with compact mode @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>page ${req.url}</title><p>some words</p>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  const shot = async (page: Page, name: string) => {
+    const dir = process.env.BOOGLE_SHOTS
+    if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+  }
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const card = () =>
+      app.evaluate(({ BaseWindow }) => {
+        const views = BaseWindow.getAllWindows()[0]?.contentView.children as
+          | Electron.WebContentsView[]
+          | undefined
+        const isUi = (v: Electron.WebContentsView) =>
+          v.webContents.getURL().includes('renderer/index.html')
+        const { x, y, width } = views?.find((v) => !isUi(v))?.getBounds() ?? {}
+        return { x, y, width }
+      })
+    const shortcut = (keyCode: string) =>
+      app.evaluate(({ webContents }, key) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+        wc?.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: ['control', 'alt'] })
+      }, keyCode)
+    const W = await ui.evaluate(() => window.innerWidth)
+
+    await go(ui, `${url}1`)
+    for (const n of [2, 3, 4]) {
+      await ui.getByLabel('New tab').click()
+      await expect(tabs).toHaveCount(n)
+      await go(ui, `${url}${n}`)
+    }
+    await expect(tabs.last()).toContainText('page /4')
+    await tabs.first().click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'Pin tab' }).click()
+    await expect(tabs).toHaveCount(3)
+
+    await shortcut('Z')
+    await expect.poll(card).toEqual({ x: 8, y: 8, width: W - 256 })
+    await ui.waitForTimeout(300)
+    await shot(ui, 'zen')
+    // Rows, one below the other, that reach the edge of the window.
+    const boxes = await tabs.evaluateAll((all) =>
+      all.map((t) => t.getBoundingClientRect().toJSON()),
+    )
+    expect(boxes.map((b) => b.right)).toEqual([W, W, W])
+    expect(boxes[1].top).toBe(boxes[0].bottom)
+    // Every control is still there, inside the sidebar.
+    for (const name of ['Back', 'Reload', 'Menu', 'Close window', 'Bookmark this page']) {
+      const box = await ui.getByLabel(name, { exact: true }).boundingBox()
+      expect(box?.x, name).toBeGreaterThanOrEqual(W - 248)
+      expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(W)
+    }
+    await ui.mouse.click(W - 1, boxes[1].top + 18, { button: 'middle' })
+    await expect(tabs).toHaveCount(2)
+
+    // Popovers open inside the window.
+    const inside = async (locator: ReturnType<Page['locator']>) => {
+      const b = await locator.boundingBox()
+      const h = await ui.evaluate(() => window.innerHeight)
+      expect(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= W && b.y + b.height <= h).toBe(true)
+    }
+    await expect(async () => {
+      if (!(await ui.getByRole('menu').isVisible())) await ui.getByLabel('Menu').click()
+      await inside(ui.getByRole('menu'))
+    }).toPass({ timeout: 10_000 })
+    await ui.waitForTimeout(250)
+    await shot(ui, 'zen-menu')
+    await ui.keyboard.press('Escape')
+    await siteInfo(ui, 'Connection is not secure')
+    await ui.waitForTimeout(300)
+    await inside(ui.locator('.pop'))
+    await shot(ui, 'zen-site')
+    await ui.keyboard.press('Escape')
+
+    // On the left, from the settings.
+    await go(ui, 'boogle://settings/appearance')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.locator('#zenSide select').selectOption('left')
+    await expect.poll(card).toEqual({ x: 248, y: 8, width: W - 256 })
+    await ui.waitForTimeout(300)
+    await shot(ui, 'zen-left')
+
+    // With compact mode the sidebar waits at its edge.
+    const shown = () => ui.locator('.bars').evaluate((e) => getComputedStyle(e).opacity === '1')
+    await shortcut('C')
+    await expect.poll(card).toEqual({ x: 8, y: 8, width: W - 16 })
+    await ui.mouse.move(600, 300)
+    await expect.poll(shown).toBe(false)
+    await ui.mouse.move(2, 300)
+    await expect.poll(shown).toBe(true)
+    await shortcut('C')
+
+    await shortcut('Z')
+    await expect.poll(card).toEqual({ x: 8, y: 106, width: W - 16 })
+  } finally {
+    await quit(app)
     server.close()
     rmSync(home, { recursive: true, force: true })
   }

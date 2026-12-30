@@ -78,8 +78,10 @@ function onkeydown(e: KeyboardEvent) {
 <style>
   .pop {
     position: fixed;
-    top: 74px;
-    right: 12px;
+    top: var(--pop-top, 74px);
+    right: var(--pop-right, 12px);
+    bottom: var(--pop-bottom, auto);
+    left: var(--pop-left, auto);
     z-index: 10;
     width: 270px;
     box-sizing: border-box;

@@ -29,8 +29,11 @@ export const Settings = z.object({
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
   theme: ThemeMode.default('desktop'),
-  /** Hide the bars until the mouse reaches the top of the window. */
+  /** Hide the bars until the mouse reaches their edge of the window. */
   compact: z.boolean().default(false),
+  /** Zen Mode: tabs and controls in a sidebar instead of along the top. */
+  zen: z.boolean().default(false),
+  zenSide: z.enum(['left', 'right']).default('right'),
 })
 export type Settings = z.infer<typeof Settings>
 

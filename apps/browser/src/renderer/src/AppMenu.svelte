@@ -39,6 +39,7 @@ const groups = $derived<Item[][]>([
       run: 'bookmarksBar',
     },
     { icon: 'compact', label: 'Compact mode', keys: 'Ctrl+Alt+C', run: 'compact' },
+    { icon: 'zen', label: 'Zen Mode', keys: 'Ctrl+Alt+Z', run: 'zen' },
   ],
   [
     { icon: 'settings', label: 'Settings', keys: 'Ctrl+,', run: 'settings' },
@@ -102,8 +103,10 @@ function keyboard(menu: HTMLElement) {
 <style>
   .menu {
     position: fixed;
-    top: 72px;
-    right: 12px;
+    top: var(--pop-top, 72px);
+    right: var(--pop-right, 12px);
+    bottom: var(--pop-bottom, auto);
+    left: var(--pop-left, auto);
     z-index: 10;
     width: 310px;
     max-height: calc(100vh - 84px);
@@ -115,7 +118,7 @@ function keyboard(menu: HTMLElement) {
     background: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     outline: none;
-    transform-origin: calc(100% - 14px) 0;
+    transform-origin: var(--pop-origin, calc(100% - 14px) 0);
   }
   hr {
     margin: 5px 6px;

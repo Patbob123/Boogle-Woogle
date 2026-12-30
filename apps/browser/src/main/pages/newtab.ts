@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { SearchEngineId } from '@boogle/protocol'
 import type { BlockCounts } from '../net/block-stats'
 import { SEARCH_ENGINES } from '../url'
-import { esc } from './render'
+import { esc } from './shell'
 
 const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 const date = (d: Date) =>

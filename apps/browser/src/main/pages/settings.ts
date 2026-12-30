@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
 import { PermissionKind, type SettingName, type Settings } from '@boogle/protocol'
-import { ICONS, type IconName } from '../../icons'
 import { PERMISSIONS } from '../../permissions'
 import type { DefaultBrowserState } from '../default-browser'
 import type { EngineState } from '../net/engine-update'
 import type { ImportResult, ImportSource } from '../profile/import-browser'
 import { SEARCH_ENGINES } from '../url'
-import { CSS, esc, hidden } from './render'
+import { ENTRIES, type EntryId, esc, hidden, icon, shell } from './shell'
 
 /** What the key to the cookies on disk is kept in: the system's keyring, nothing safe, or there is no key. */
 export type CookieKey = 'keyring' | 'weak' | 'off'
@@ -33,11 +32,7 @@ export interface SettingsPage {
 }
 
 interface Section {
-  id: string
-  title: string
-  icon: IconName
-  /** Reached from a row of this section instead of from the sidebar. */
-  under?: string
+  id: EntryId
   rows: string
 }
 
@@ -77,14 +72,6 @@ export const SETTINGS_CSP = `default-src 'none'; style-src 'unsafe-inline'; img-
 
 const STYLE = `
   [hidden]{display:none!important}
-  body{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
-  aside{position:sticky;top:0;align-self:start;height:100vh;box-sizing:border-box;overflow:auto;padding:24px 12px;background:var(--field)}
-  aside h1{margin:0 0 18px;padding:0 12px}
-  aside a{display:flex;align-items:center;gap:14px;padding:10px 12px;border-radius:10px}
-  aside a:hover{background:var(--field)}
-  aside a[aria-current]{background:var(--field-hover);color:var(--accent)}
-  aside hr{border:0;border-top:1px solid var(--field-hover);margin:12px}
-  svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
   main{width:min(680px,100% - 48px);padding-top:20px}
   .find{position:relative;margin-bottom:8px}
   .find svg{position:absolute;left:14px;top:9px;opacity:.6}
@@ -109,14 +96,7 @@ const STYLE = `
   .switch:checked{background:var(--accent);border-color:var(--accent)}
   .switch:checked::after{left:18px;background:var(--tint-solid);opacity:1}
   :is(.switch,button,a,input[type=radio]):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  @media (max-width:760px){
-    body{grid-template-columns:56px minmax(0,1fr)}
-    aside{padding:16px 6px} aside h1,aside a span{display:none} aside a{justify-content:center;padding:10px 0}
-  }
 `
-
-const icon = (name: IconName) =>
-  `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
 
 /** One line of a card. \`words\` are extra things it can be found by. */
 function row(
@@ -197,8 +177,6 @@ export function settingsHtml(p: SettingsPage): string {
   const sections: Section[] = [
     {
       id: 'start',
-      title: 'Get started',
-      icon: 'rocket',
       rows: `<div class="card">
         ${row('Import bookmarks and settings', '', { href: 'boogle://settings/import', words: 'brave chrome chromium edge vivaldi history browser' })}
         ${
@@ -222,15 +200,10 @@ export function settingsHtml(p: SettingsPage): string {
     },
     {
       id: 'import',
-      title: 'Import bookmarks and settings',
-      icon: 'download',
-      under: 'start',
       rows: importHtml(p),
     },
     {
       id: 'appearance',
-      title: 'Appearance',
-      icon: 'palette',
       rows: `<div class="card">
         ${pick(
           'theme',
@@ -250,13 +223,16 @@ export function settingsHtml(p: SettingsPage): string {
           [35, 'Very translucent'],
         ])}
         ${toggle('showBookmarksBar', 'Show the bookmarks bar', 'Ctrl+Shift+B')}
-        ${toggle('compact', 'Compact mode', 'Hide the bars until the mouse reaches the top of the window (Ctrl+Alt+C)')}
+        ${toggle('compact', 'Compact mode', 'Hide the bars until the mouse reaches their edge of the window (Ctrl+Alt+C)')}
+        ${toggle('zen', 'Zen Mode', 'Tabs, address and buttons in a sidebar, like Zen Browser (Ctrl+Alt+Z)', 'vertical tabs')}
+        ${pick('zenSide', 'Side of the Zen Mode sidebar', [
+          ['right', 'Right'],
+          ['left', 'Left'],
+        ])}
       </div>`,
     },
     {
       id: 'search',
-      title: 'Search engine',
-      icon: 'search',
       rows: `<div class="card">
         ${pick(
           'searchEngine',
@@ -270,10 +246,8 @@ export function settingsHtml(p: SettingsPage): string {
     },
     {
       id: 'privacy',
-      title: 'Privacy and security',
-      icon: 'lock',
       rows: `<div class="card">
-        ${toggle('blockAds', 'Block ads and trackers', 'To let one site through, click the lock in the address bar', 'shields adblock')}
+        ${toggle('blockAds', 'Block ads and trackers', 'To let one site through, click the sliders in the address bar', 'shields adblock')}
         ${toggle('warnDangerous', 'Warn about dangerous sites', 'Sites known for phishing or malware. Checked on this computer.')}
         ${toggle('httpsOnly', 'Warn about unencrypted sites', 'Tries an encrypted connection first', 'https http secure')}
         ${row('Cookies on disk', '', {
@@ -288,14 +262,10 @@ export function settingsHtml(p: SettingsPage): string {
     },
     {
       id: 'permissions',
-      title: 'Site permissions',
-      icon: 'tune',
       rows: permissionsHtml(p),
     },
     {
       id: 'performance',
-      title: 'Performance',
-      icon: 'gauge',
       rows: `<div class="card">${pick(
         'sleepAfter',
         'Put background tabs to sleep',
@@ -311,8 +281,6 @@ export function settingsHtml(p: SettingsPage): string {
     },
     {
       id: 'about',
-      title: 'About Boogle Woogle',
-      icon: 'info',
       rows: `<div class="card">
         ${row('Boogle Woogle', '', { note: `Version ${p.version}` })}
         ${row(next ? 'Security update available' : 'Browser engine', '', {
@@ -325,23 +293,13 @@ export function settingsHtml(p: SettingsPage): string {
     },
   ]
   const here = sections.find((x) => x.id === p.path) ?? (sections[0] as Section)
-  const link = (href: string, name: IconName, title: string, current = false) =>
-    `<a href="${href}" title="${esc(title)}"${current ? ' aria-current="page"' : ''}>${icon(name)}<span>${esc(title)}</span></a>`
-  const nav = (list: Section[]) =>
-    list
-      .map((x) =>
-        link(`boogle://settings/${x.id}`, x.icon, x.title, x.id === (here.under ?? here.id)),
-      )
-      .join('')
-  const main = sections.filter((x) => !x.under)
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Settings</title><style>${CSS}${STYLE}</style></head>
-<body data-section="${here.id}"><aside><h1>Settings</h1><nav aria-label="Settings">${nav(main.slice(0, -1))}<hr>
-${link('boogle://bookmarks', 'bookmarks', 'Bookmarks')}${link('boogle://history', 'history', 'History')}${link('boogle://extensions', 'extension', 'Extensions')}<hr>${nav(main.slice(-1))}</nav></aside>
-<main><div class="find">${icon('search')}<input type="search" placeholder="Search settings" aria-label="Search settings" value="${esc(p.query)}"></div>
-${sections.map((x) => `<section id="${x.id}"><h2>${esc(x.title)}</h2>${x.rows}</section>`).join('')}
-<p id="none" class="muted" hidden>No settings match.</p></main>
-<script>${SCRIPT}</script></body></html>`
+  return shell(
+    here.id,
+    `<div class="find">${icon('search')}<input type="search" placeholder="Search settings" aria-label="Search settings" value="${esc(p.query)}"></div>
+${sections.map((x) => `<section id="${x.id}"><h2>${esc(ENTRIES[x.id].title)}</h2>${x.rows}</section>`).join('')}
+<p id="none" class="muted" hidden>No settings match.</p>`,
+    { title: 'Settings', style: STYLE, script: SCRIPT },
+  )
 }
 
 const GOOGLE = `<svg class="engine" viewBox="0 0 48 48" aria-hidden="true" style="stroke:none"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`

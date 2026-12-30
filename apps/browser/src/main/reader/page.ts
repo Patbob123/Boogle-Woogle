@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { esc } from '../pages/render'
+import { esc } from '../pages/shell'
 import type { Article } from './reader'
 
 const WORDS_PER_MINUTE = 230

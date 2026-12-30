@@ -37,6 +37,7 @@ let layout = $state<WindowLayout>({
   private: false,
   opacity: 100,
   compact: false,
+  zen: null,
   updateReady: false,
   theme: {},
 })
@@ -83,15 +84,25 @@ $effect(() => {
 let width = $state(0)
 let height = $state(0)
 const barsBottom = $derived(76 + (bar.visible ? 30 : 0))
-const cardTop = $derived(layout.compact ? 8 : barsBottom + (prompt ? 38 : 0))
+const SIDEBAR = 248
+const cardTop = $derived(layout.compact ? 8 : (layout.zen ? 8 : barsBottom) + (prompt ? 38 : 0))
+const cardSides = $derived({
+  left: layout.zen === 'left' && !layout.compact ? SIDEBAR : 8,
+  right: layout.zen === 'right' && !layout.compact ? SIDEBAR : 8,
+})
 
-// Compact mode: the bars drop down over the page when the mouse gets to the top edge, and while
+// Compact mode: the bars slide out over the page when the mouse gets to their edge, and while
 // they are in use. The page is covered as long as they show, so every mouse move arrives here.
 let hover = $state(false)
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 const peek = $derived(layout.compact && (hover || ui.editing || ui.finding || ui.popover !== null))
-function mouseAt(y: number) {
-  if (y < (peek ? barsBottom : 8)) {
+/** How far a point is from the edge the bars are on. */
+function fromEdge(e: PointerEvent): number {
+  if (!layout.zen) return e.clientY
+  return layout.zen === 'left' ? e.clientX : width - 1 - e.clientX
+}
+function mouseAt(distance: number) {
+  if (distance < (peek ? (layout.zen ? SIDEBAR : barsBottom) : 8)) {
     clearTimeout(hideTimer)
     hideTimer = undefined
     hover = true
@@ -159,11 +170,11 @@ $effect(() => {
 })
 </script>
 
-<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => mouseAt(e.clientY)} />
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => mouseAt(fromEdge(e))} />
 <svelte:document onmouseleave={() => mouseAt(Infinity)} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek style:--opacity="{layout.opacity}%">
-  <div class="tint" style:clip-path={blank ? 'none' : tintPath(width, height, cardTop)}></div>
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
+  <div class="tint" style:clip-path={blank ? 'none' : tintPath(width, height, cardTop, cardSides)}></div>
   <div class="bars">
     <header class="top">
       <div class="controls">
@@ -171,7 +182,7 @@ $effect(() => {
         <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
         <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
       </div>
-      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} />
+      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} />
     </header>
     <div class="toolbar">
       <div class="nav">
@@ -376,6 +387,118 @@ $effect(() => {
   @keyframes drop {
     from { transform: translateY(-100%); }
   }
+  /* Zen Mode: the same bars as a sidebar. Their parts become cells of one grid. */
+  .zen {
+    --under-address: 80px;
+    --pop-top: auto;
+    --pop-bottom: 46px;
+    --pop-origin: calc(100% - 14px) 100%;
+    --nav-top: 42px;
+    --nav-left: calc(100vw - 304px);
+    --suggest-left: max(8px, 100vw - 528px);
+    --suggest-width: min(520px, 100vw - 16px);
+    --suggest-shift: none;
+  }
+  .zen.left {
+    --pop-left: 12px;
+    --pop-right: auto;
+    --pop-origin: 14px 100%;
+    --nav-left: 12px;
+    --suggest-left: 8px;
+  }
+  .zen .bars {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 248px;
+    display: grid;
+    grid-template: 42px 34px auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
+    -webkit-app-region: drag;
+  }
+  .zen.left .bars {
+    inset: 0 auto 0 0;
+  }
+  .zen:is(.popover, .compact) .bars {
+    -webkit-app-region: no-drag;
+  }
+  .zen :is(.top, .toolbar) {
+    display: contents;
+  }
+  .zen .controls {
+    grid-area: 1 / 1;
+    align-self: center;
+    padding-left: 14px;
+  }
+  .zen .nav {
+    grid-area: 1 / 2;
+    align-self: center;
+    justify-self: end;
+    width: auto;
+    padding-right: 8px;
+  }
+  .zen .toolbar :global(.omnibox) {
+    grid-area: 2 / 1 / auto / span 2;
+    width: auto;
+    margin: 0 8px;
+    align-self: center;
+    justify-self: stretch;
+  }
+  /* The site popover has the count too, and here the address needs the room. */
+  .zen :global(.blocked) {
+    display: none;
+  }
+  .zen :global(.bookmarks) {
+    grid-area: 3 / 1 / auto / span 2;
+    margin-top: 4px;
+    padding: 0 8px;
+  }
+  .zen :global(.strip) {
+    grid-area: 4 / 1 / auto / span 2;
+    margin-top: 4px;
+  }
+  .zen .right {
+    grid-area: 5 / 1 / auto / span 2;
+    flex-wrap: wrap;
+    padding: 6px 8px 8px;
+  }
+  .zen .right :global(.find) {
+    order: -1;
+    flex: 1 0 100%;
+    box-sizing: border-box;
+  }
+  .zen .right :global(.find input) {
+    flex: 1;
+    min-width: 0;
+  }
+  .zen .prompt {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 248px;
+    margin: 0;
+    box-sizing: border-box;
+  }
+  .zen.left .prompt {
+    left: 248px;
+    right: 8px;
+  }
+  .zen.compact .bars {
+    border-radius: var(--radius-card) 0 0 var(--radius-card);
+  }
+  .zen.left.compact .bars {
+    border-radius: 0 var(--radius-card) var(--radius-card) 0;
+  }
+  .zen.compact.peek .bars {
+    animation-name: from-right;
+  }
+  .zen.left.compact.peek .bars {
+    animation-name: from-left;
+  }
+  @keyframes from-right {
+    from { transform: translateX(100%); }
+  }
+  @keyframes from-left {
+    from { transform: translateX(-100%); }
+  }
   .controls {
     display: flex;
     gap: 8px;
@@ -524,8 +647,8 @@ $effect(() => {
   }
   .hist {
     position: fixed;
-    top: 72px;
-    left: 12px;
+    top: var(--nav-top, 72px);
+    left: var(--nav-left, 12px);
     max-height: calc(100vh - 84px);
     z-index: 10;
     width: 280px;
@@ -550,7 +673,7 @@ $effect(() => {
     white-space: nowrap;
   }
   .reload {
-    left: 60px;
+    left: var(--nav-left, 60px);
     width: 220px;
   }
   .reload button {

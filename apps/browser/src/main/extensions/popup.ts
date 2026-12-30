@@ -8,6 +8,8 @@ export interface PopupOptions {
   url: string
   /** Right edge of the button it belongs to, in window coordinates. */
   right: number
+  /** Open upwards. */
+  up: boolean
   openTab: (url: string) => void
   onClosed: () => void
 }
@@ -72,7 +74,7 @@ export class ExtensionPopup {
 
   private place(size: { width: number; height: number }): void {
     const [width = 0, height = 0] = this.o.win.getContentSize()
-    this.view.setBounds(popupBounds({ width, height }, size, this.o.right))
+    this.view.setBounds(popupBounds({ width, height }, size, this.o.right, this.o.up))
   }
 
   /** Back on top, after the views below it changed places. */

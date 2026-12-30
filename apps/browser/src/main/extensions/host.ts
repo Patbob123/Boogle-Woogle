@@ -183,9 +183,9 @@ export class ExtensionHost {
     this.action.activateClick(at(extensionId, wc.id, right))
   }
 
-  contextMenu(wc: WebContents, extensionId: string, right: number): void {
+  contextMenu(wc: WebContents, extensionId: string, right: number, y?: number): void {
     if (!this.ses.extensions.getExtension(extensionId)) return
-    this.action.activateContextMenu(at(extensionId, wc.id, right))
+    this.action.activateContextMenu(at(extensionId, wc.id, right, y))
   }
 
   // --- installed extensions ---
@@ -425,10 +425,10 @@ export class ExtensionHost {
   }
 }
 
-const at = (extensionId: string, tabId: number, right: number): ClickDetails => ({
+const at = (extensionId: string, tabId: number, right: number, y = 40): ClickDetails => ({
   extensionId,
   tabId,
-  anchorRect: { x: right, y: 40, width: 0, height: 32 },
+  anchorRect: { x: right, y, width: 0, height: 32 },
 })
 
 const messageOf = (e: unknown): string =>

@@ -78,10 +78,12 @@ function status(d: DownloadInfo): string {
   }
   .pop {
     position: fixed;
-    top: 72px;
-    right: 12px;
+    top: var(--pop-top, 72px);
+    right: var(--pop-right, 12px);
+    bottom: var(--pop-bottom, auto);
+    left: var(--pop-left, auto);
     z-index: 10;
-    transform-origin: calc(100% - 48px) 0;
+    transform-origin: var(--pop-origin, calc(100% - 48px) 0);
     width: 320px;
     max-height: 60vh;
     overflow: auto;
