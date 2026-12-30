@@ -90,6 +90,7 @@ export function parseThemeConf(text: string): Theme | null {
 /** The CSS variables that carry the theme, for the chrome UI and the internal pages alike. */
 export function themeVars(t: Theme): Record<string, string> {
   return {
+    '--scheme': t.dark ? 'dark' : 'light',
     '--tint-solid': t.background,
     '--tint-base': t.tint,
     '--raised': t.raised,

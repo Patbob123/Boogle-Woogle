@@ -9,7 +9,7 @@ import {
 import { buildMenuModel, type MenuEntry } from './context-menu-model'
 import { togglePip } from './pip'
 import { print, savePdf } from './print'
-import { isLoadable } from './url'
+import { isLoadable, isSavableImage } from './url'
 
 export interface MenuDeps {
   win: BaseWindow
@@ -17,6 +17,7 @@ export interface MenuDeps {
   openSplit(url: string): void
   screenshot(at: { x: number; y: number }): void
   searchUrl(query: string): string
+  saveImage(url: string): void
   /** Items that extensions add. */
   extra: MenuItem[]
 }
@@ -47,7 +48,7 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
         wc.copyImageAt(p.x, p.y)
         break
       case 'saveImage':
-        if (isLoadable(arg)) wc.downloadURL(arg)
+        if (isSavableImage(arg)) deps.saveImage(arg)
         break
       case 'cut':
         wc.cut()

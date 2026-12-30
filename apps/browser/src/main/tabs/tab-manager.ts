@@ -240,6 +240,8 @@ export interface TabManagerOptions {
   onBlankActive: () => void
   /** Minutes until a background tab goes to sleep; 0 for never. */
   sleepAfter: () => number
+  /** Download something, after asking where to put it. */
+  saveAs: (wc: WebContents, url: string, page: string) => void
   /** May this page's site show notifications? */
   notifies: (url: string) => boolean
   /** A tab navigated to another document, or closed. */
@@ -1196,6 +1198,7 @@ export class TabManager {
           this.create(url, { activate, index: this.indexAfter(tab), group: tab.group }),
         openSplit: (url) => this.split(undefined, url),
         screenshot: (at) => this.o.onCommand({ type: 'screenshot', at }, 'page'),
+        saveImage: (url) => this.o.saveAs(wc, url, params.frameURL || params.pageURL),
       }),
     )
     wc.on('before-input-event', (e, input: Input) => this.handleInput(e, input, 'page'))

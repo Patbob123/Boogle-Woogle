@@ -64,6 +64,7 @@ export interface WindowDeps {
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
   downloads: () => DownloadInfo[]
+  saveAs: (wc: WebContents, url: string, page: string) => void
   newWindow: (opts?: { private: boolean }) => void
   onClosed: (w: BrowserWindowController) => void
   /** The window is about to close; its tabs still exist. */
@@ -161,6 +162,7 @@ export class BrowserWindowController {
         this.syncPrompt()
         this.syncCompact()
       },
+      saveAs: deps.saveAs,
       sleepAfter: () => deps.profile.settings.get().sleepAfter,
       notifies: (url) => {
         const origin = originOf(url)
@@ -410,7 +412,9 @@ export class BrowserWindowController {
     // Only for what the new tab page shows, so that it doesn't blink when the bars change.
     this.tabs.refreshInternal(
       settings.windowOpacity !== before.windowOpacity ||
-        settings.searchEngine !== before.searchEngine,
+        settings.searchEngine !== before.searchEngine ||
+        settings.zen !== before.zen ||
+        settings.zenSide !== before.zenSide,
     )
   }
 

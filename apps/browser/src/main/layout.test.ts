@@ -30,7 +30,7 @@ describe('pageBounds', () => {
   })
   it('opens extension popups upwards from the sidebar', () => {
     const b = popupBounds({ width: 1000, height: 700 }, { width: 300, height: 200 }, 900, true)
-    expect(b).toEqual({ x: 600, y: 454, width: 300, height: 200 })
+    expect(b).toEqual({ x: 600, y: 446, width: 300, height: 200 })
   })
   it('fills the window in fullscreen', () => {
     expect(pageBounds(1000, 700, true)).toEqual({ x: 0, y: 0, width: 1000, height: 700 })

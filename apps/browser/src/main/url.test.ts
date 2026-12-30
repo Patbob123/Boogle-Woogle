@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLoadable, isNewTab, isTabUrl, resolveInput } from './url'
+import { isLoadable, isNewTab, isSavableImage, isTabUrl, refererFor, resolveInput } from './url'
 
 describe('resolveInput', () => {
   it('passes http(s) urls through', () => {
@@ -44,5 +44,27 @@ describe('isNewTab / isTabUrl', () => {
     expect(isTabUrl('boogle://newtab')).toBe(true)
     expect(isTabUrl('boogle://other')).toBe(false)
     expect(isTabUrl('https://a.com')).toBe(true)
+  })
+})
+
+describe('saving images', () => {
+  it('takes web, data and blob images only', () => {
+    for (const url of ['https://a.test/x', 'data:image/png;base64,AA', 'blob:https://a.test/1'])
+      expect(isSavableImage(url)).toBe(true)
+    for (const url of [
+      'file:///etc/passwd',
+      'data:text/html,x',
+      'javascript:1',
+      'boogle://settings',
+    ])
+      expect(isSavableImage(url)).toBe(false)
+  })
+  it('tells other sites only the origin, and nothing without encryption', () => {
+    expect(refererFor('https://a.test/p?q=1#h', 'https://a.test/i.png')).toBe(
+      'https://a.test/p?q=1',
+    )
+    expect(refererFor('https://a.test/p?q=1', 'https://b.test/i.png')).toBe('https://a.test/')
+    expect(refererFor('https://a.test/p', 'http://b.test/i.png')).toBeNull()
+    expect(refererFor('https://a.test/p', 'data:image/png,x')).toBeNull()
   })
 })

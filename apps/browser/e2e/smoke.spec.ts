@@ -125,9 +125,8 @@ test('new tab page loads and downloads are saved and listed', async () => {
       app.windows().some((w) => w.url() === 'boogle://newtab/' || w.url() === 'boogle://newtab'),
     ).toBe(true)
 
-    if (await ui.locator('.display').count()) await ui.locator('.display').click()
-    await ui.locator('input').fill(`http://127.0.0.1:${port}/file.txt`)
-    await ui.locator('input').press('Enter')
+    await saveWithoutAsking(app, ui)
+    await go(ui, `http://127.0.0.1:${port}/file.txt`)
 
     await expect(ui.getByLabel('Downloads')).toBeVisible()
     await expect.poll(() => existsSync(join(dir, 'file.txt'))).toBe(true)
@@ -135,6 +134,97 @@ test('new tab page loads and downloads are saved and listed', async () => {
 
     await ui.getByLabel('Downloads').click()
     await expect(ui.getByRole('button', { name: 'Folder' })).toBeVisible()
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+/** Turns off the question where each download goes: the system's dialog would wait for a person. */
+async function saveWithoutAsking(app: ElectronApplication, ui: Page): Promise<void> {
+  await go(ui, 'boogle://settings/start')
+  const box = (await pageAt(app, 'boogle://settings')).locator('#askDownload input[type=checkbox]')
+  await expect(box).toBeChecked()
+  await box.uncheck()
+  await expect(box).not.toBeChecked()
+}
+
+test('downloads ask where to, and so does Save image as, also for images a page made itself', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const referers: (string | undefined)[] = []
+  const server = createServer((req, res) => {
+    if (req.url === '/cat.png') {
+      referers.push(req.headers.referer)
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' })
+      return res.end(png)
+    }
+    if (req.url === '/notes.zip') {
+      res.writeHead(200, { 'content-type': 'application/zip' })
+      return res.end('zip')
+    }
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<a href="/notes.zip">zip</a><style>img{width:80px;height:80px;display:block}</style><img id=web src="/cat.png">
+<img id=data src="data:image/png;base64,${png.toString('base64')}"><img id=blob>
+<script>fetch(document.getElementById('data').src).then(r=>r.blob()).then(b=>{document.getElementById('blob').src=URL.createObjectURL(b)})</script>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, url)
+    const page = await pageAt(app, url)
+    // Stands in for the user and the system's dialog, which only opens when nobody has set a path.
+    await app.evaluate(({ Menu, session }, dir) => {
+      const g = globalThis as unknown as { asked: string[]; answer: string | null }
+      g.asked = []
+      Menu.prototype.popup = function () {
+        this.items.find((i) => i.label.startsWith('Save image'))?.click()
+      }
+      session.defaultSession.on('will-download', (_e, item) => {
+        if (item.getSavePath()) return
+        g.asked.push(item.getSaveDialogOptions().defaultPath ?? '')
+        if (g.answer) item.setSavePath(`${dir}/${g.answer}`)
+        else item.cancel()
+      })
+    }, home)
+    const answer = (name: string | null) =>
+      app.evaluate((_e, n) => {
+        ;(globalThis as unknown as { answer: string | null }).answer = n
+      }, name)
+    const asked = () =>
+      app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked.length)
+
+    await answer(null)
+    await page.locator('#web').click({ button: 'right' })
+    await expect.poll(asked).toBe(1)
+    await ui.waitForTimeout(300)
+    await expect(ui.getByLabel('Downloads')).toHaveCount(0)
+
+    let n = 1
+    for (const id of ['web', 'data', 'blob']) {
+      await answer(`my ${id}.png`)
+      await page.locator(`#${id}`).click({ button: 'right' })
+      await expect.poll(asked, id).toBe(++n)
+      const file = join(home, `my ${id}.png`)
+      await expect.poll(() => existsSync(file) && readFileSync(file).equals(png), id).toBe(true)
+    }
+    const names = await app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked)
+    expect(names[1]).toBe(join(home, 'cat.png'))
+    for (const name of names) expect(name).toMatch(/\.png$/)
+    expect(referers.at(-1)).toBe(url)
+    // Any other download asks too, until that is turned off.
+    await answer('renamed.zip')
+    await page.locator('a').click()
+    await expect.poll(() => existsSync(join(home, 'renamed.zip'))).toBe(true)
+    await ui.getByLabel('Downloads').click()
+    await expect(ui.getByText('renamed.zip')).toBeVisible()
+    await expect(ui.getByText('my blob.png')).toBeVisible()
   } finally {
     await quit(app)
     server.close()
@@ -1434,6 +1524,7 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
   const app = await launch(home, ['--host-resolver-rules=MAP *.example 127.0.0.1'])
   try {
     const ui = await chromeUi(app)
+    await saveWithoutAsking(app, ui)
     const tab = ui.getByRole('tab').first()
 
     // The server speaks no TLS, so the upgrade fails. Nothing is sent in the clear before a yes.
@@ -1806,7 +1897,7 @@ test('Zen Mode puts the bars in a sidebar, on either side, also with compact mod
     await expect(tabs).toHaveCount(3)
 
     await shortcut('Z')
-    await expect.poll(card).toEqual({ x: 8, y: 8, width: W - 256 })
+    await expect.poll(card).toEqual({ x: 8, y: 8, width: W - 272 })
     await ui.waitForTimeout(300)
     await shot(ui, 'zen')
     // Rows, one below the other, that reach the edge of the window.
@@ -1818,8 +1909,8 @@ test('Zen Mode puts the bars in a sidebar, on either side, also with compact mod
     // Every control is still there, inside the sidebar.
     for (const name of ['Back', 'Reload', 'Menu', 'Close window', 'Bookmark this page']) {
       const box = await ui.getByLabel(name, { exact: true }).boundingBox()
-      expect(box?.x, name).toBeGreaterThanOrEqual(W - 248)
-      expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(W)
+      expect(box?.x, name).toBeGreaterThanOrEqual(W - 256)
+      expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(W - 8)
     }
     await ui.mouse.click(W - 1, boxes[1].top + 18, { button: 'middle' })
     await expect(tabs).toHaveCount(2)
@@ -1843,13 +1934,41 @@ test('Zen Mode puts the bars in a sidebar, on either side, also with compact mod
     await shot(ui, 'zen-site')
     await ui.keyboard.press('Escape')
 
+    // The new tab page and the window behind the sidebar show one scene.
+    const sun = (page: Page) =>
+      page
+        .locator('circle[fill="url(#sun)"]')
+        .evaluate((e) => {
+          const { x, y, width } = e.getBoundingClientRect()
+          return [x, y, width].map(Math.round)
+        })
+        .catch(() => [])
+    const oneScene = async (name: string) => {
+      const newtab = await pageAt(app, 'boogle://newtab')
+      await expect
+        .poll(async () => {
+          const { x = 0, y = 0 } = await card()
+          const [left = 0, top = 0, size = 0] = await sun(newtab)
+          return [left + x, top + y, size]
+        })
+        .toEqual(await sun(ui))
+      await ui.waitForTimeout(300)
+      await shot(ui, name)
+      await shot(newtab, `${name}-page`)
+    }
+    await ui.getByLabel('New tab').click()
+    await oneScene('zen-newtab')
+
     // On the left, from the settings.
     await go(ui, 'boogle://settings/appearance')
     const settings = await pageAt(app, 'boogle://settings')
     await settings.locator('#zenSide select').selectOption('left')
-    await expect.poll(card).toEqual({ x: 248, y: 8, width: W - 256 })
+    await expect.poll(card).toEqual({ x: 264, y: 8, width: W - 272 })
     await ui.waitForTimeout(300)
     await shot(ui, 'zen-left')
+    await ui.getByLabel('New tab').click()
+    await oneScene('zen-left-newtab')
+    await tabs.nth(-2).click()
 
     // With compact mode the sidebar waits at its edge.
     const shown = () => ui.locator('.bars').evaluate((e) => getComputedStyle(e).opacity === '1')

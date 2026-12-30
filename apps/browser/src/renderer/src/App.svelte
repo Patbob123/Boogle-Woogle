@@ -12,6 +12,7 @@ import type {
 } from '@boogle/protocol'
 import { untrack } from 'svelte'
 import { PERMISSIONS } from '../../permissions'
+import { SCENE, SCENE_VARS, SUN_BESIDE, skyOpacity } from '../../scene'
 import { splitCards } from '../../split'
 import AppMenu from './AppMenu.svelte'
 import BookmarkEditor from './BookmarkEditor.svelte'
@@ -99,7 +100,7 @@ $effect(() => {
 let width = $state(0)
 let height = $state(0)
 const barsBottom = $derived(76 + (bar.visible ? 30 : 0))
-const SIDEBAR = 248
+const SIDEBAR = 264
 const cardTop = $derived(layout.compact ? 8 : (layout.zen ? 8 : barsBottom) + (prompt ? 38 : 0))
 const cardSides = $derived({
   left: layout.zen === 'left' && !layout.compact ? SIDEBAR : 8,
@@ -258,6 +259,11 @@ $effect(() => {
 
 <div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
   <div class="tint" style:clip-path={tintPath(width, height, holes)}></div>
+  {#if layout.zen}
+    <!-- The new tab page draws the same scene in the same place, so the two look like one. -->
+    <div class="scenery" style="{SCENE_VARS};--clear:{skyOpacity(layout.opacity)};{layout.zen === 'right' ? SUN_BESIDE : ''}" style:clip-path={tintPath(width, height, holes)}>{@html SCENE}</div>
+    {#if !layout.compact}<div class="panel"></div>{/if}
+  {/if}
   {#if split && cards[1]}
     {#each cards as { rect, tab }, i (i)}
       {#if tab?.id === tabsState.activeId}
@@ -446,6 +452,36 @@ $effect(() => {
       color-mix(in srgb, color-mix(in srgb, var(--tint-base) 80%, var(--accent)) var(--opacity), transparent)
     );
   }
+  .zen .tint {
+    background: color-mix(in srgb, var(--tint-base) var(--opacity), transparent);
+  }
+  .scenery {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    color-scheme: var(--scheme, dark);
+    pointer-events: none;
+  }
+  .scenery :global(svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* The sidebar's glass. Not on the bars themselves: a filter there would move the menus inside them. */
+  .panel {
+    position: fixed;
+    inset: 8px 8px 8px auto;
+    z-index: -1;
+    box-sizing: border-box;
+    width: 248px;
+    border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+    border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--tint-base) 42%, transparent);
+    backdrop-filter: blur(28px) saturate(1.4);
+  }
+  .left .panel {
+    inset: 8px auto 8px 8px;
+  }
   /* Split view: which page is the active one, and the handle between the two. */
   .ring {
     position: fixed;
@@ -522,27 +558,39 @@ $effect(() => {
   }
   /* Zen Mode: the same bars as a sidebar. Their parts become cells of one grid. */
   .zen {
-    --under-address: 80px;
+    /* The gap around the panel, and which side of the bars it is on: they reach the window's edge. */
+    --gap: 8px;
+    --gap-left: 0px;
+    --gap-right: var(--gap);
+    --under-address: calc(80px + var(--gap));
     --pop-top: auto;
-    --pop-bottom: 46px;
+    --pop-right: calc(12px + var(--gap));
+    --pop-bottom: calc(46px + var(--gap));
     --pop-origin: calc(100% - 14px) 100%;
-    --nav-top: 42px;
-    --nav-left: calc(100vw - 304px);
+    --nav-top: calc(42px + var(--gap));
+    --nav-left: calc(100vw - 304px - var(--gap));
     --suggest-left: max(8px, 100vw - 528px);
     --suggest-width: min(520px, 100vw - 16px);
     --suggest-shift: none;
   }
+  .zen.compact {
+    --gap: 0px;
+  }
   .zen.left {
-    --pop-left: 12px;
+    --gap-left: var(--gap);
+    --gap-right: 0px;
+    --pop-left: calc(12px + var(--gap));
     --pop-right: auto;
     --pop-origin: 14px 100%;
-    --nav-left: 12px;
+    --nav-left: calc(12px + var(--gap));
     --suggest-left: 8px;
   }
   .zen .bars {
     position: absolute;
     inset: 0 0 0 auto;
-    width: 248px;
+    width: calc(248px + var(--gap));
+    box-sizing: border-box;
+    padding: var(--gap) 0;
     display: grid;
     grid-template: 42px 34px auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
     -webkit-app-region: drag;
@@ -559,22 +607,22 @@ $effect(() => {
   .zen .controls {
     grid-area: 1 / 1;
     align-self: center;
-    padding-left: 14px;
+    padding-left: calc(14px + var(--gap-left));
   }
   .zen .nav {
     grid-area: 1 / 2;
     align-self: center;
     justify-self: end;
     width: auto;
-    padding-right: 8px;
+    padding-right: calc(8px + var(--gap-right));
   }
   .zen .controls.right {
     grid-area: 1 / 2;
     justify-self: end;
-    padding: 0 12px 0 0;
+    padding: 0 calc(12px + var(--gap-right)) 0 0;
   }
   .zen .top:has(.controls.right) + .toolbar .nav {
-    padding: 0 0 0 8px;
+    padding: 0 0 0 calc(8px + var(--gap-left));
   }
   .zen .top:has(.controls.right) + .toolbar .nav {
     grid-area: 1 / 1;
@@ -582,7 +630,7 @@ $effect(() => {
   .zen .toolbar :global(.omnibox) {
     grid-area: 2 / 1 / auto / span 2;
     width: auto;
-    margin: 0 8px;
+    margin: 0 calc(8px + var(--gap-right)) 0 calc(8px + var(--gap-left));
     align-self: center;
     justify-self: stretch;
   }
@@ -593,7 +641,7 @@ $effect(() => {
   .zen :global(.bookmarks) {
     grid-area: 3 / 1 / auto / span 2;
     margin-top: 4px;
-    padding: 0 8px;
+    padding: 0 calc(8px + var(--gap-right)) 0 calc(8px + var(--gap-left));
   }
   .zen :global(.strip) {
     grid-area: 4 / 1 / auto / span 2;
@@ -602,7 +650,7 @@ $effect(() => {
   .zen .right {
     grid-area: 5 / 1 / auto / span 2;
     flex-wrap: wrap;
-    padding: 6px 8px 8px;
+    padding: 6px calc(8px + var(--gap-right)) 8px calc(8px + var(--gap-left));
   }
   .zen .right :global(.find) {
     order: -1;
@@ -617,12 +665,12 @@ $effect(() => {
     position: absolute;
     top: 8px;
     left: 8px;
-    right: 248px;
+    right: 264px;
     margin: 0;
     box-sizing: border-box;
   }
   .zen.left .prompt {
-    left: 248px;
+    left: 264px;
     right: 8px;
   }
   .zen.compact .bars {

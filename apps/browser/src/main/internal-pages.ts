@@ -185,7 +185,7 @@ export function handleInternalScheme(
     }
     switch (url.host) {
       case 'newtab': {
-        const { searchEngine, windowOpacity } = profile.settings.get()
+        const { searchEngine, windowOpacity, zen, zenSide } = profile.settings.get()
         // Favourites first: the links on the bookmarks bar, then the pages visited most.
         const links = new Map<string, { url: string; title: string }>()
         if (ses === data) {
@@ -197,7 +197,13 @@ export function handleInternalScheme(
         }
         const top = [...links.values()]
         return page(
-          newTabHtml(searchEngine, top, profile.blocked.counts(), windowOpacity),
+          newTabHtml(
+            searchEngine,
+            top,
+            profile.blocked.counts(),
+            windowOpacity,
+            zen ? zenSide : null,
+          ),
           newTabCsp(searchEngine),
         )
       }

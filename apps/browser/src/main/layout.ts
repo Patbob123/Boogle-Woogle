@@ -4,14 +4,14 @@ export const CHROME_HEIGHT = 76
 export const BOOKMARKS_BAR_HEIGHT = 30
 export const PROMPT_HEIGHT = 38
 export const CARD_RADIUS = 12
-/** Zen Mode's sidebar, from the window's edge to the page card. */
-export const SIDEBAR_WIDTH = 248
+/** Zen Mode's sidebar: a 248 px panel with a gap on both sides, from the window's edge to the page card. */
+export const SIDEBAR_WIDTH = 264
 export type Side = 'left' | 'right'
 /** Chrome's own limits for extension popups. */
 const POPUP_MAX = { width: 800, height: 600 }
 const POPUP_MIN = 25
-/** The row of buttons at the bottom of the sidebar. */
-export const ZEN_FOOTER = 46
+/** The row of buttons at the bottom of the sidebar, and the gap under it. */
+export const ZEN_FOOTER = 54
 
 export interface Bounds {
   x: number

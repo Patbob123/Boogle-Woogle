@@ -30,6 +30,8 @@ export const Settings = z.object({
   searchSuggestions: z.boolean().default(true),
   restoreSession: z.boolean().default(true),
   showBookmarksBar: z.boolean().default(true),
+  /** Ask where to put every download, and what to call it. */
+  askDownload: z.boolean().default(true),
   blockAds: z.boolean().default(true),
   /** Ask before opening a site that has no encrypted connection. */
   httpsOnly: z.boolean().default(true),
@@ -60,7 +62,10 @@ export const SettingName = Settings.keyof()
 export type SettingName = z.infer<typeof SettingName>
 
 /** The change a form field asks for; null when the setting doesn't take that value. */
-export function settingPatch(name: SettingName, value: string | undefined): Partial<Settings> | null {
+export function settingPatch(
+  name: SettingName,
+  value: string | undefined,
+): Partial<Settings> | null {
   const now = Settings.parse({})[name]
   const typed =
     typeof now === 'boolean' ? value === 'on' : typeof now === 'number' ? Number(value) : value

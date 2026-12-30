@@ -185,6 +185,7 @@ function openWindow(
       theme: () => theme.get(),
       partition,
       downloads: () => downloads.list(),
+      saveAs: (wc, url, page) => downloads.saveAs(wc, url, page),
       newWindow: (o) => openWindow({ private: o?.private }),
       burn: () => void burn(),
       onTabsChanged: () => saved.touch(),
@@ -479,9 +480,13 @@ app.whenReady().then(async () => {
   })
   applyThemeMode()
   nativeTheme.on('updated', () => theme.refresh())
-  downloads = new DownloadManager((list) => {
-    for (const w of windows) w.send(Channel.downloadsState, list)
-  }, askUser)
+  downloads = new DownloadManager(
+    (list) => {
+      for (const w of windows) w.send(Channel.downloadsState, list)
+    },
+    askUser,
+    () => profile.settings.get().askDownload,
+  )
   engine = new EngineUpdates(
     process.versions.electron,
     (url) => net.fetch(url, { credentials: 'omit' }),

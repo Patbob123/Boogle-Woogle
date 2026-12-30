@@ -551,19 +551,21 @@ function item(fn: () => void) {
   /* In Zen Mode's sidebar: pinned tabs as a grid of tiles, the others as rows below it. Rows are as wide
      as the sidebar, so the side edge of the screen is always on one. */
   .vertical {
-    --shape: 2px 8px;
+    /* The rows reach the window's edge, past the panel they are drawn on. */
+    --shape: 2px calc(8px + var(--gap-right)) 2px calc(8px + var(--gap-left));
     position: relative;
     flex-wrap: wrap;
     align-content: flex-start;
-    padding: 0;
+    padding: 0 var(--gap-right) 0 var(--gap-left);
     overflow: hidden auto;
     scrollbar-width: none;
   }
   .vertical :is(.tab, .new) {
-    flex: 0 0 100%;
+    flex: 0 0 calc(100% + var(--gap));
     height: 36px;
     box-sizing: border-box;
-    padding: 0 14px 0 19px;
+    margin: 0 calc(-1 * var(--gap-right)) 0 calc(-1 * var(--gap-left));
+    padding: 0 calc(14px + var(--gap-right)) 0 calc(19px + var(--gap-left));
   }
   .vertical :is(.tab, .new, .tile)::before,
   .vertical .pill {
@@ -584,7 +586,7 @@ function item(fn: () => void) {
     text-align: left;
   }
   .vertical .grouped {
-    padding-left: 27px;
+    padding-left: calc(27px + var(--gap-left));
   }
   .vertical .tile {
     --shape: 3px;

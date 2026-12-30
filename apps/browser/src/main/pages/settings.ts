@@ -197,7 +197,10 @@ export function settingsHtml(p: SettingsPage): string {
           'restoreSession',
           choice('restoreSession', '', !s.restoreSession, 'Open the new tab page') +
             choice('restoreSession', 'on', s.restoreSession, 'Continue where you left off'),
-        )}</div>`,
+        )}</div>
+        <h2>Downloads</h2><div class="card">
+        ${toggle('askDownload', 'Ask where to save each file', 'Otherwise files go straight to your Downloads folder', 'download folder name prompt')}
+        </div>`,
     },
     {
       id: 'import',

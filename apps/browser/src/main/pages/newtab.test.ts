@@ -16,6 +16,7 @@ it('shows the time, the counts and escaped titles', () => {
     [{ url: 'https://a.test/', title: '<b>x' }],
     { today: 3, week: 40, total: 12345 },
     80,
+    null,
     new Date(2026, 11, 23, 9, 5),
   )
   expect(html).toContain('>09:05<')

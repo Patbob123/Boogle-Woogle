@@ -70,6 +70,19 @@ export function isLoadable(url: string): boolean {
   }
 }
 
+/** Can this image be saved? Pages also make images themselves, as data: and blob: URLs. */
+export function isSavableImage(url: string): boolean {
+  return isLoadable(url) || /^(data:image\/|blob:)/i.test(url)
+}
+
+/** What a site is told about the page its image is on: the address for the page's own site, else the origin. */
+export function refererFor(page: string, target: string): string | null {
+  if (!isLoadable(page) || !isLoadable(target)) return null
+  const [from, to] = [new URL(page), new URL(target)]
+  if (from.origin === to.origin) return `${from.origin}${from.pathname}${from.search}`
+  return from.protocol === 'https:' && to.protocol === 'http:' ? null : `${from.origin}/`
+}
+
 /**
  * Turns what was typed in the address bar into a loadable URL.
  * Full http(s) URLs pass through, bare hosts get https://, anything else becomes a search.
