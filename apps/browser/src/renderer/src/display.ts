@@ -1,3 +1,5 @@
+import type { Rect } from '../../split'
+
 export interface UrlDisplay {
   kind: 'empty' | 'secure' | 'insecure' | 'other'
   /** The part to emphasise (the domain). */
@@ -22,23 +24,17 @@ export function describeUrl(url: string): UrlDisplay {
 }
 
 /**
- * The window's tint as a clip path: everything except the page card. Menus raise this UI above the
- * page, and a tint across the card would dim the page whenever one opens.
+ * The window's tint as a clip path: everything except the page cards. Menus raise this UI above the
+ * page, and a tint across a card would dim the page whenever one opens.
  */
-export function tintPath(
-  width: number,
-  height: number,
-  top: number,
-  /** How far the card is from the left and right edges. */
-  sides: { left: number; right: number } = { left: 8, right: 8 },
-): string {
-  const inset = 8
+export function tintPath(width: number, height: number, cards: Rect[]): string {
   const r = 12
-  const { left } = sides
-  const right = width - sides.right
-  const bottom = height - inset
-  const outer = `M0 0H${width}V${height}H0Z`
-  if (right - left < 2 * r || bottom - top < 2 * r) return `path('${outer}')`
   const corner = (x: number, y: number) => `a${r} ${r} 0 0 1 ${x} ${y}`
-  return `path(evenodd, '${outer}M${left + r} ${top}H${right - r}${corner(r, r)}V${bottom - r}${corner(-r, r)}H${left + r}${corner(-r, -r)}V${top + r}${corner(r, -r)}Z')`
+  const holes = cards
+    .filter((c) => c.width >= 2 * r && c.height >= 2 * r)
+    .map(({ x, y, width: w, height: h }) => {
+      const [right, bottom] = [x + w, y + h]
+      return `M${x + r} ${y}H${right - r}${corner(r, r)}V${bottom - r}${corner(-r, r)}H${x + r}${corner(-r, -r)}V${y + r}${corner(r, -r)}Z`
+    })
+  return `path(evenodd, 'M0 0H${width}V${height}H0Z${holes.join('')}')`
 }

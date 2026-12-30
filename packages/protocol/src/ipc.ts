@@ -76,8 +76,42 @@ export const TabInfo = z.object({
   asleep: z.boolean(),
   /** Reader mode: not for this page, on offer, or showing. */
   reader: z.enum(['no', 'offer', 'on']),
+  /** The tab it shares the page area with in split view. */
+  partner: z.number().int().nullable(),
+  /** The id of its group. */
+  group: z.number().int().nullable(),
 })
 export type TabInfo = z.infer<typeof TabInfo>
+
+export const GroupColour = z.enum([
+  'pink',
+  'purple',
+  'blue',
+  'cyan',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+])
+export type GroupColour = z.infer<typeof GroupColour>
+
+export const TabGroup = z.object({
+  id: z.number().int(),
+  name: z.string().max(60),
+  colour: GroupColour,
+  /** Only its name shows, and the active tab if that is one of its. */
+  collapsed: z.boolean(),
+})
+export type TabGroup = z.infer<typeof TabGroup>
+
+/** Two tabs next to each other. */
+export const Split = z.object({
+  left: z.number().int(),
+  right: z.number().int(),
+  /** The left one's share of the width. */
+  ratio: z.number().min(0.2).max(0.8),
+})
+export type Split = z.infer<typeof Split>
 
 /** The "Add to Boogle" button on an extension's Chrome Web Store page. */
 export const StoreOffer = z.object({
@@ -95,6 +129,9 @@ export const TabsState = z.object({
   canGoForward: z.boolean(),
   /** Is the active page bookmarked? */
   bookmarked: z.boolean(),
+  groups: z.array(TabGroup),
+  /** What is on screen in split view; null when it is just the active tab. */
+  split: Split.nullable(),
   /** null unless the active page is an extension in the Chrome Web Store. */
   storeOffer: StoreOffer.nullable(),
 })
@@ -110,6 +147,24 @@ export const TabAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('mute'), id: z.number().int(), muted: z.boolean() }),
   z.object({ type: z.literal('closeOthers'), id: z.number().int() }),
   z.object({ type: z.literal('reopen') }),
+  /** Show it next to the active tab. The active tab itself gets a new tab beside it. */
+  z.object({ type: z.literal('split'), id: z.number().int() }),
+  z.object({ type: z.literal('unsplit'), id: z.number().int() }),
+  z.object({ type: z.literal('swapSides'), id: z.number().int() }),
+  z.object({ type: z.literal('splitRatio'), id: z.number().int(), ratio: Split.shape.ratio }),
+  z.object({ type: z.literal('groupNew'), id: z.number().int() }),
+  /** Put a tab in a group; null takes it out. */
+  z.object({ type: z.literal('groupTab'), id: z.number().int(), group: z.number().int().nullable() }),
+  z.object({
+    type: z.literal('groupEdit'),
+    group: z.number().int(),
+    name: TabGroup.shape.name.optional(),
+    colour: GroupColour.optional(),
+    collapsed: z.boolean().optional(),
+  }),
+  /** Keep the tabs but not the group. */
+  z.object({ type: z.literal('ungroup'), group: z.number().int() }),
+  z.object({ type: z.literal('groupClose'), group: z.number().int() }),
 ])
 export type TabAction = z.infer<typeof TabAction>
 
@@ -135,6 +190,8 @@ export const MenuCommand = z.enum([
   'downloads',
   'extensions',
   'privacy',
+  'burn',
+  'screenshot',
   'zoomIn',
   'zoomOut',
   'zoomReset',
@@ -147,6 +204,7 @@ export const MenuCommand = z.enum([
   'bookmarksBar',
   'compact',
   'zen',
+  'split',
   'settings',
   'about',
   'quit',
@@ -303,6 +361,8 @@ export const SiteInfo = z.object({
   adblock: z.enum(['on', 'off', 'disabled']),
   /** How many cookies it can read. */
   cookies: z.number().int(),
+  /** The user's own CSS for it. */
+  css: z.string(),
 })
 export type SiteInfo = z.infer<typeof SiteInfo>
 
@@ -320,6 +380,8 @@ export const SiteAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('adblock'), origin: siteOrigin, on: z.boolean() }),
   /** Delete its cookies and everything it has stored, and reload. */
   z.object({ type: z.literal('clearData'), origin: siteOrigin }),
+  /** Change how it looks; empty for as it was. */
+  z.object({ type: z.literal('css'), origin: siteOrigin, css: z.string().max(100_000) }),
   /** Open the page with all of its permissions. */
   z.object({ type: z.literal('settings'), origin: siteOrigin }),
 ])

@@ -15,6 +15,15 @@
   --border: color-mix(in srgb, var(--text) 9%, transparent);
   --tint-private: color-mix(in srgb, var(--tint-base) 65%, #8040e0);
   --border-private: rgba(170, 120, 255, 0.35);
+  /* Tab groups. */
+  --group-pink: oklch(0.72 0.17 350);
+  --group-purple: oklch(0.7 0.15 305);
+  --group-blue: oklch(0.7 0.13 255);
+  --group-cyan: oklch(0.76 0.11 210);
+  --group-green: oklch(0.76 0.14 150);
+  --group-yellow: oklch(0.82 0.14 90);
+  --group-orange: oklch(0.76 0.14 55);
+  --group-red: oklch(0.68 0.18 22);
   --radius-pill: 999px;
   --radius-card: 12px;
   --inset: 8px;

@@ -38,6 +38,7 @@ const MIGRATIONS = [
   `ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
    UPDATE bookmarks SET position = id;
    DELETE FROM settings WHERE key = 'showBookmarksBar';`,
+  `CREATE TABLE site_css (host TEXT PRIMARY KEY, css TEXT NOT NULL);`,
 ]
 
 export function openDb(file: string): Db {
@@ -60,4 +61,9 @@ export function transaction(db: Db, run: () => void): void {
     db.exec('ROLLBACK')
     throw e
   }
+}
+
+/** Deleted rows stay in the file until something else needs the room. This removes them for good. */
+export function shred(db: Db): void {
+  db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);')
 }

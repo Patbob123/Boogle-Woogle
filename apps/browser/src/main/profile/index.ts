@@ -8,6 +8,7 @@ import { type Db, openDb } from './db'
 import { FaviconStore } from './favicons'
 import { HistoryStore } from './history'
 import { SettingsStore } from './settings'
+import { SiteCssStore } from './site-css'
 
 /** Everything boogle remembers between runs, in one sqlite file. */
 export interface Profile {
@@ -20,6 +21,7 @@ export interface Profile {
   permissions: PermissionStore
   adblock: AdblockStore
   blocked: BlockStats
+  siteCss: SiteCssStore
 }
 
 /** `onChange` runs when something the chrome UI shows (settings, bookmarks) has changed. */
@@ -34,6 +36,7 @@ export function openProfile(dir: string, onChange: () => void): Profile {
     permissions: new PermissionStore(db),
     adblock: new AdblockStore(db),
     blocked: new BlockStats(db),
+    siteCss: new SiteCssStore(db),
     zoom: new ZoomStore(db, join(dir, 'zoom.json')),
   }
 }

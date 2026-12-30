@@ -43,9 +43,11 @@ import { EngineUpdates } from './net/engine-update'
 import { attachPermissions, PermissionStore } from './net/permissions'
 import { SiteGuard } from './net/site-guard'
 import { openProfile, type Profile } from './profile'
-import { openDb } from './profile/db'
+import { openDb, shred } from './profile/db'
 import { FaviconStore } from './profile/favicons'
 import { type SavedWindow, SessionStore } from './profile/session'
+import { SiteCssStore } from './profile/site-css'
+import { clearData } from './profile/site-data'
 import { ArticleStore } from './reader/reader'
 import { MENU } from './tabs/shortcuts'
 import { ZoomStore } from './tabs/zoom'
@@ -161,6 +163,7 @@ function openWindow(
       adblock: new AdblockStore(scratch),
       blocked: new BlockStats(scratch),
       favicons: new FaviconStore(scratch),
+      siteCss: new SiteCssStore(scratch),
     }
     windowFilters = setUpSession(session.fromPartition(partition), windowProfile)
   }
@@ -175,6 +178,7 @@ function openWindow(
       partition,
       downloads: () => downloads.list(),
       newWindow: (o) => openWindow({ private: o?.private }),
+      burn: () => void burn(),
       onTabsChanged: () => saved.touch(),
       onClosing: () => {
         // Closing the last window is quitting: keep what it had open.
@@ -201,6 +205,52 @@ function openWindow(
     lastFocused = w
   })
   return w
+}
+
+let burning = false
+
+async function burn(): Promise<void> {
+  if (burning) return
+  burning = true
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Boogle Woogle',
+      message: 'Burn everything?',
+      detail:
+        'This closes all tabs and windows, also private ones, and erases your history, cookies, cache, site permissions and list of downloads. You will be signed out everywhere. It can’t be undone.\n\nBookmarks, settings, extensions, zoom and CSS per site, and the files you downloaded stay.',
+      buttons: ['Cancel', 'Burn'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (response !== 1) return
+    const old = [...windows]
+    // First, because boogle quits when no window is left.
+    openWindow()
+    for (const w of old) w.win.close()
+    // The pages have to be gone, or they could store something again.
+    for (let i = 0; i < 50 && old.some((w) => windows.has(w)); i++)
+      await new Promise((r) => setTimeout(r, 50))
+    await clearData(session.defaultSession, profile, {
+      action: 'data.clear',
+      range: 'all',
+      history: true,
+      cookies: true,
+      cache: true,
+      permissions: true,
+    })
+    articles.clear()
+    downloads.act({ type: 'clear', id: 0 })
+    saved.flush()
+    shred(profile.db)
+  } catch (e) {
+    dialog.showErrorBox(
+      'Not everything could be erased',
+      `Try “Delete browsing data” in the menu. ${e instanceof Error ? e.message : String(e)}`,
+    )
+  } finally {
+    burning = false
+  }
 }
 
 const windowOf = (wc: WebContents) => [...windows].find((w) => w.tabs.idOf(wc) !== undefined)
@@ -304,6 +354,33 @@ handle(Channel.tabAction, TabAction, (w, a) => {
       break
     case 'reopen':
       t.reopen()
+      break
+    case 'split':
+      t.split(a.id)
+      break
+    case 'unsplit':
+      t.unsplit(a.id)
+      break
+    case 'swapSides':
+      t.swapSides(a.id)
+      break
+    case 'splitRatio':
+      t.splitRatio(a.id, a.ratio)
+      break
+    case 'groupNew':
+      t.newGroup(a.id)
+      break
+    case 'groupTab':
+      t.setGroup(a.id, a.group)
+      break
+    case 'groupEdit':
+      t.editGroup(a.group, a)
+      break
+    case 'ungroup':
+      t.ungroup(a.group)
+      break
+    case 'groupClose':
+      t.closeGroup(a.group)
       break
   }
 })

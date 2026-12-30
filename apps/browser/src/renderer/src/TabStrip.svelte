@@ -1,18 +1,70 @@
 <script lang="ts">
-import type { TabInfo } from '@boogle/protocol'
+import { GroupColour, type TabGroup, type TabInfo } from '@boogle/protocol'
 import Icon from './Icon.svelte'
 import { duration, grow, shrink, slide } from './motion'
 import { ui } from './ui.svelte'
 
-let { tabs, activeId, vertical }: { tabs: TabInfo[]; activeId: number | null; vertical: boolean } =
-  $props()
+let {
+  tabs,
+  activeId,
+  vertical,
+  groups,
+}: {
+  tabs: TabInfo[]
+  activeId: number | null
+  vertical: boolean
+  groups: TabGroup[]
+} = $props()
 
 let menuAt = $state<{ tab: TabInfo; x: number; y: number } | null>(null)
 const menu = $derived(ui.popover === 'tabmenu' ? menuAt : null)
 let dragId = $state<number | null>(null)
 
 const pinned = $derived(tabs.filter((t) => t.pinned))
-const normal = $derived(tabs.filter((t) => !t.pinned))
+const active = $derived(tabs.find((t) => t.id === activeId))
+const onScreen = (t: TabInfo) => t.id === activeId || t.id === active?.partner
+const groupOf = (t: TabInfo) => groups.find((g) => g.id === t.group)
+// A collapsed group still shows the tabs that are on screen.
+const normal = $derived(tabs.filter((t) => !t.pinned && (!groupOf(t)?.collapsed || onScreen(t))))
+/** Group names are drawn apart from the tabs, and put between them by their place in the row. */
+const place = (t?: TabInfo) => (t ? tabs.indexOf(t) * 2 + 2 : 0)
+const heads = $derived(
+  groups.map((g) => {
+    const own = tabs.filter((t) => t.group === g.id)
+    return { ...g, size: own.length, order: place(own[0]) - 1 }
+  }),
+)
+
+let editAt = $state<{ id: number; x: number; y: number } | null>(null)
+const edited = $derived(
+  ui.popover === 'groupmenu' ? groups.find((g) => g.id === editAt?.id) : undefined,
+)
+/** The tab a new group was asked for: once it is in one, that group wants a name. */
+let naming = $state<{ tab: number; x: number; y: number } | null>(null)
+$effect(() => {
+  const group = tabs.find((t) => t.id === naming?.tab)?.group
+  if (!naming || !group || !groups.some((g) => g.id === group)) return
+  editAt = { id: group, x: naming.x, y: naming.y }
+  naming = null
+  ui.popover = 'groupmenu'
+})
+const focus = (e: HTMLInputElement) => {
+  e.focus()
+  e.select()
+}
+function editGroup(e: MouseEvent, id: number) {
+  e.preventDefault()
+  editAt = {
+    id,
+    x: Math.min(e.clientX, window.innerWidth - 240),
+    y: Math.min(e.clientY + 6, window.innerHeight - 190),
+  }
+  ui.popover = 'groupmenu'
+}
+function dropInGroup(group: number) {
+  if (dragId !== null) act({ type: 'groupTab', id: dragId, group })
+  dragId = null
+}
 
 const act = window.boogle.tabAction
 
@@ -61,8 +113,8 @@ function openMenu(e: MouseEvent, tab: TabInfo) {
   e.preventDefault()
   menuAt = {
     tab,
-    x: Math.min(e.clientX, window.innerWidth - 170),
-    y: Math.min(e.clientY + 6, window.innerHeight - 170),
+    x: Math.min(e.clientX, window.innerWidth - 210),
+    y: Math.max(8, Math.min(e.clientY + 6, window.innerHeight - 330 - groups.length * 30)),
   }
   ui.popover = 'tabmenu'
 }
@@ -111,10 +163,31 @@ function item(fn: () => void) {
     </button>
   {/each}
   {#if pinned.length}<span class="gap"></span>{/if}
+  {#each heads as g (g.id)}
+    <button
+      class="group"
+      class:collapsed={g.collapsed}
+      style:order={g.order}
+      style:--group="var(--group-{g.colour})"
+      aria-expanded={!g.collapsed}
+      aria-label="Tab group {g.name || 'without a name'}"
+      title="Click to {g.collapsed ? 'open' : 'fold'}, right click to edit"
+      onclick={() => act({ type: 'groupEdit', group: g.id, collapsed: !g.collapsed })}
+      oncontextmenu={(e) => editGroup(e, g.id)}
+      ondragover={(e) => e.preventDefault()}
+      ondrop={() => dropInGroup(g.id)}
+    >
+      <span class="chip"><Icon name="down" size={11} />{#if g.name}<span class="title">{g.name}</span>{/if}{#if g.collapsed}<small>{g.size}</small>{/if}</span>
+    </button>
+  {/each}
   {#each normal as t (t.id)}
     <div
       class="tab"
       class:active={t.id === activeId}
+      class:beside={t.id === active?.partner}
+      class:grouped={t.group !== null}
+      style:order={place(t)}
+      style:--group={t.group === null ? null : `var(--group-${groupOf(t)?.colour})`}
       class:asleep={t.asleep}
       role="tab"
       tabindex="-1"
@@ -133,6 +206,7 @@ function item(fn: () => void) {
     >
       {#if t.id === activeId}<span class="pill"></span>{/if}
       {@render face(t)}
+      {#if t.partner !== null}<span class="half" title="In split view"><Icon name="split" size={12} /></span>{/if}
       <span class="title">{t.title || (t.url ? t.url : 'New tab')}</span>
       {#if t.audible || t.muted}
         <button
@@ -159,8 +233,52 @@ function item(fn: () => void) {
     <button role="menuitem" onclick={() => item(() => act({ type: 'pin', id: m.tab.id, pinned: !m.tab.pinned }))}>{m.tab.pinned ? 'Unpin tab' : 'Pin tab'}</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'duplicate', id: m.tab.id }))}>Duplicate</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'mute', id: m.tab.id, muted: !m.tab.muted }))}>{m.tab.muted ? 'Unmute tab' : 'Mute tab'}</button>
+    <hr />
+    {#if m.tab.partner !== null}
+      <button role="menuitem" onclick={() => item(() => act({ type: 'swapSides', id: m.tab.id }))}>Swap sides</button>
+      <button role="menuitem" onclick={() => item(() => act({ type: 'unsplit', id: m.tab.id }))}>Leave split view</button>
+    {:else}
+      <button role="menuitem" onclick={() => item(() => act({ type: 'split', id: m.tab.id }))}>{m.tab.id === activeId ? 'Split with a new tab' : 'Open in split view'}</button>
+    {/if}
+    <hr />
+    <button role="menuitem" onclick={() => item(() => {
+      naming = { tab: m.tab.id, x: Math.min(m.x, window.innerWidth - 240), y: Math.min(m.y, window.innerHeight - 190) }
+      act({ type: 'groupNew', id: m.tab.id })
+    })}>New group</button>
+    {#each groups.filter((g) => g.id !== m.tab.group) as g (g.id)}
+      <button role="menuitem" class="to" style:--group="var(--group-{g.colour})" onclick={() => item(() => act({ type: 'groupTab', id: m.tab.id, group: g.id }))}>Move to {g.name || 'group'}</button>
+    {/each}
+    {#if m.tab.group !== null}
+      <button role="menuitem" onclick={() => item(() => act({ type: 'groupTab', id: m.tab.id, group: null }))}>Remove from group</button>
+    {/if}
+    <hr />
     <button role="menuitem" onclick={() => item(() => act({ type: 'closeOthers', id: m.tab.id }))}>Close other tabs</button>
     <button role="menuitem" onclick={() => item(() => act({ type: 'close', id: m.tab.id }))}>Close</button>
+  </div>
+{/if}
+
+{#if edited && editAt}
+  {@const g = edited}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+  <div class="menu edit" style:left="{editAt.x}px" style:top="{editAt.y}px" role="dialog" aria-label="Tab group" onclick={(e) => e.stopPropagation()}>
+    <input
+      type="text"
+      aria-label="Group name"
+      placeholder="Name this group"
+      maxlength="60"
+      spellcheck="false"
+      value={g.name}
+      use:focus
+      oninput={(e) => act({ type: 'groupEdit', group: g.id, name: e.currentTarget.value })}
+      onkeydown={(e) => e.key === 'Enter' && (ui.popover = null)}
+    />
+    <div class="colours" role="radiogroup" aria-label="Colour">
+      {#each GroupColour.options as c (c)}
+        <button role="radio" aria-checked={c === g.colour} aria-label={c} title={c} style:--group="var(--group-{c})" onclick={() => act({ type: 'groupEdit', group: g.id, colour: c })}></button>
+      {/each}
+    </div>
+    <button onclick={() => item(() => act({ type: 'ungroup', group: g.id }))}>Ungroup tabs</button>
+    <button onclick={() => item(() => act({ type: 'groupClose', group: g.id }))}>Close group and its tabs</button>
   </div>
 {/if}
 
@@ -318,6 +436,117 @@ function item(fn: () => void) {
     flex: none;
     font-size: 17px;
   }
+  .new {
+    order: 9999;
+  }
+  .beside {
+    color: var(--text);
+  }
+  .beside:not(:hover)::before {
+    background: var(--surface);
+  }
+  .half {
+    flex: none;
+    opacity: 0.7;
+  }
+  .grouped::before {
+    background: color-mix(in srgb, var(--group) 15%, transparent);
+  }
+  .grouped:not(.active):hover::before {
+    background: color-mix(in srgb, var(--group) 26%, transparent);
+  }
+  .grouped .pill {
+    background: color-mix(in srgb, var(--group) 38%, transparent);
+  }
+  .grouped::after {
+    display: none;
+  }
+  .group {
+    flex: none;
+    height: 100%;
+    max-width: 160px;
+    padding: 0 3px;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: default;
+    -webkit-app-region: no-drag;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px 0 7px;
+    border: 1px solid color-mix(in srgb, var(--group) 60%, transparent);
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--group) 28%, transparent);
+    transition: background 0.12s;
+  }
+  .group:hover .chip {
+    background: color-mix(in srgb, var(--group) 42%, transparent);
+  }
+  .chip :global(svg) {
+    margin: 0;
+    transition: transform 0.16s;
+  }
+  .collapsed .chip :global(svg) {
+    transform: rotate(-90deg);
+  }
+  .chip small {
+    opacity: 0.7;
+  }
+  .edit {
+    width: 212px;
+  }
+  .edit input {
+    width: 100%;
+    height: 28px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    outline: none;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+  }
+  .edit input:focus {
+    border-color: var(--accent);
+  }
+  .colours {
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 6px;
+  }
+  .menu .colours button,
+  .menu .colours button:hover {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--group);
+  }
+  .menu .colours button[aria-checked='true'] {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .to::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: var(--group);
+  }
+  .menu hr {
+    margin: 4px 6px;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
   /* In Zen Mode's sidebar: pinned tabs as a grid of tiles, the others as rows below it. Rows are as wide
      as the sidebar, so the side edge of the screen is always on one. */
   .vertical {
@@ -338,6 +567,23 @@ function item(fn: () => void) {
   .vertical :is(.tab, .new, .tile)::before,
   .vertical .pill {
     border-radius: 10px;
+  }
+  .vertical .group {
+    flex: 0 0 100%;
+    max-width: none;
+    height: 34px;
+    padding: 2px 8px;
+  }
+  .vertical .chip {
+    height: 100%;
+    box-sizing: border-box;
+    border-radius: 10px;
+  }
+  .vertical .chip .title {
+    text-align: left;
+  }
+  .vertical .grouped {
+    padding-left: 27px;
   }
   .vertical .tile {
     --shape: 3px;

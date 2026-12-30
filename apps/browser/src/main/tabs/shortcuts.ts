@@ -21,6 +21,10 @@ export type Command =
   | { type: 'bookmarksBar' }
   | { type: 'compact' }
   | { type: 'zen' }
+  | { type: 'split' }
+  | { type: 'burn' }
+  /** `at` is the point in the page to start from. */
+  | { type: 'screenshot'; at?: { x: number; y: number } }
   | { type: 'reader' }
   | { type: 'pip' }
   | { type: 'print' }
@@ -40,6 +44,8 @@ export const MENU: Record<MenuCommand, Command> = {
   downloads: { type: 'downloads' },
   extensions: page('extensions'),
   privacy: page('privacy'),
+  burn: { type: 'burn' },
+  screenshot: { type: 'screenshot' },
   zoomIn: { type: 'zoom', action: 'in' },
   zoomOut: { type: 'zoom', action: 'out' },
   zoomReset: { type: 'zoom', action: 'reset' },
@@ -52,6 +58,7 @@ export const MENU: Record<MenuCommand, Command> = {
   bookmarksBar: { type: 'bookmarksBar' },
   compact: { type: 'compact' },
   zen: { type: 'zen' },
+  split: { type: 'split' },
   settings: page('settings'),
   about: page('settings/about'),
   quit: { type: 'quit' },
@@ -72,6 +79,8 @@ export function shortcutFor(i: KeyInput): Command | null {
   if (i.control && i.alt && !i.shift && key === 'r') return { type: 'reader' }
   if (i.control && i.alt && !i.shift && key === 'c') return { type: 'compact' }
   if (i.control && i.alt && !i.shift && key === 'z') return { type: 'zen' }
+  if (i.control && i.alt && !i.shift && key === 's') return { type: 'split' }
+  if (i.control && i.alt && !i.shift && key === 'b') return { type: 'burn' }
   if (i.control && !i.alt) {
     if (key === 'p') return { type: i.shift ? 'pip' : 'print' }
     if (key === 't') return i.shift ? { type: 'reopenTab' } : { type: 'newTab' }
@@ -81,6 +90,7 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'PageUp' && !i.shift) return { type: 'prevTab' }
     if (key === 'l') return { type: 'focusOmnibox' }
     if (key === 'h' && !i.shift) return { type: 'openPage', url: 'boogle://history' }
+    if (key === 's' && i.shift) return { type: 'screenshot' }
     if (key === 'd' && !i.shift) return { type: 'bookmark' }
     if (key === 'b' && i.shift) return { type: 'bookmarksBar' }
     if (key === 'o' && i.shift) return { type: 'openPage', url: 'boogle://bookmarks' }

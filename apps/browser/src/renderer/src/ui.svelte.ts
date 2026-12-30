@@ -7,6 +7,7 @@ export const ui = $state<{
     | 'menu'
     | 'downloads'
     | 'tabmenu'
+    | 'groupmenu'
     | 'history'
     | 'reload'
     | 'suggest'

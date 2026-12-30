@@ -22,9 +22,12 @@ describe('describeUrl', () => {
   })
 })
 
-it('leaves the page card out of the window tint', () => {
-  expect(tintPath(1280, 800, 76)).toContain('M0 0H1280V800H0ZM20 76H1260')
-  expect(tintPath(1280, 800, 8, { left: 248, right: 8 })).toContain('ZM260 8H1260')
+it('leaves the page cards out of the window tint', () => {
+  const card = { x: 8, y: 76, width: 1264, height: 716 }
+  expect(tintPath(1280, 800, [card])).toContain('M0 0H1280V800H0ZM20 76H1260')
+  expect(tintPath(1280, 800, [card, { ...card, x: 600, width: 400 }])).toContain('ZM612 76H988')
   // Too small for a card: no hole.
-  expect(tintPath(30, 100, 76)).toBe("path('M0 0H30V100H0Z')")
+  expect(tintPath(30, 100, [{ x: 8, y: 76, width: 14, height: 16 }])).toBe(
+    "path(evenodd, 'M0 0H30V100H0Z')",
+  )
 })

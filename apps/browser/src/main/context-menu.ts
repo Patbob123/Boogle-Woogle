@@ -14,6 +14,8 @@ import { isLoadable } from './url'
 export interface MenuDeps {
   win: BaseWindow
   openTab(url: string, activate: boolean): void
+  openSplit(url: string): void
+  screenshot(at: { x: number; y: number }): void
   searchUrl(query: string): string
   /** Items that extensions add. */
   extra: MenuItem[]
@@ -33,6 +35,9 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
         break
       case 'openLinkBackground':
         if (isLoadable(arg)) deps.openTab(arg, false)
+        break
+      case 'openLinkSplit':
+        if (isLoadable(arg)) deps.openSplit(arg)
         break
       case 'copyLink':
       case 'copyImageUrl':
@@ -82,6 +87,9 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
         break
       case 'savePdf':
         void savePdf(wc, deps.win)
+        break
+      case 'screenshot':
+        deps.screenshot({ x: p.x, y: p.y })
         break
       case 'inspect':
         wc.inspectElement(p.x, p.y)

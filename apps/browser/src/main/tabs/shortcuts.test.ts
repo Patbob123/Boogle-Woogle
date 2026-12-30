@@ -33,6 +33,9 @@ describe('shortcutFor', () => {
     expect(shortcutFor(k('r', { control: true, alt: true }))).toEqual({ type: 'reader' })
     expect(shortcutFor(k('c', { control: true, alt: true }))).toEqual({ type: 'compact' })
     expect(shortcutFor(k('z', { control: true, alt: true }))).toEqual({ type: 'zen' })
+    expect(shortcutFor(k('s', { control: true, alt: true }))).toEqual({ type: 'split' })
+    expect(shortcutFor(k('b', { control: true, alt: true }))).toEqual({ type: 'burn' })
+    expect(shortcutFor(k('S', { control: true, shift: true }))).toEqual({ type: 'screenshot' })
   })
   it('maps find, zoom and new window', () => {
     expect(shortcutFor(k('f', { control: true }))).toEqual({ type: 'find' })

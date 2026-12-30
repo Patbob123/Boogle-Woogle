@@ -49,6 +49,10 @@ export class ArticleStore {
     return `boogle://reader/${id}?${new URLSearchParams({ url: source })}`
   }
 
+  clear(): void {
+    this.items.clear()
+  }
+
   get(readerUrl: string): Article | null {
     return this.items.get(new URL(readerUrl).pathname.slice(1)) ?? null
   }

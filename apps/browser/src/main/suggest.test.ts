@@ -18,6 +18,8 @@ const tab = (id: number, url: string, title: string): TabInfo => ({
   zoom: 100,
   blocked: 0,
   asleep: false,
+  partner: null,
+  group: null,
 })
 
 describe('localSuggestions', () => {

@@ -1,10 +1,13 @@
-import type {
-  FindResult,
-  HistoryDirection,
-  HistoryEntry,
-  NavAction,
-  TabInfo,
-  TabsState,
+import {
+  type FindResult,
+  GroupColour,
+  type HistoryDirection,
+  type HistoryEntry,
+  type NavAction,
+  type Split,
+  type TabGroup,
+  type TabInfo,
+  type TabsState,
 } from '@boogle/protocol'
 import {
   type BaseWindow,
@@ -13,6 +16,7 @@ import {
   type WebContents,
   WebContentsView,
 } from 'electron'
+import { splitCards } from '../../split'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage, parseErrorUrl } from '../error-page'
 import type { ExtensionHost } from '../extensions/host'
@@ -24,6 +28,7 @@ import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
+import { type SiteCssStore, siteHost } from '../profile/site-css'
 import { type ArticleStore, looksReadable, readArticle } from '../reader/reader'
 import {
   isExtensionPage,
@@ -34,6 +39,7 @@ import {
   NEWTAB_URL,
   readerSource,
 } from '../url'
+import { arrange, nextColour } from './groups'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
 import { hasUnsavedInput, maySleep } from './sleep'
@@ -54,6 +60,12 @@ class Tab {
   iconRun = 0
   audible = false
   pinned = false
+  group: number | null = null
+  /** Something in the page, like a video, fills the screen. */
+  filling = false
+  /** The user's own CSS in the page, and which attempt put it there. */
+  styleKey = ''
+  styleRun = 0
   /** Blocked requests by the origin of their page: the last ones of a page can come after the next has begun. */
   blocked = new Map<string, number>()
   /** What `blocked` was when the latest navigation started. */
@@ -144,7 +156,7 @@ class Tab {
   }
 
   /** `letThrough`: the user turned ad blocking off for this site. */
-  info(letThrough = false): TabInfo {
+  info(letThrough = false, partner: number | null = null): TabInfo {
     return {
       id: this.id,
       title: this.title || this.wc.getTitle() || '',
@@ -158,6 +170,8 @@ class Tab {
       blocked: letThrough ? null : (this.blocked.get(this.site) ?? 0),
       asleep: this.pending !== null,
       reader: readerSource(this.wc.getURL()) ? 'on' : this.readable ? 'offer' : 'no',
+      partner,
+      group: this.group,
     }
   }
 }
@@ -169,6 +183,7 @@ export interface TabManagerOptions {
   /** Session partition for every tab; undefined is the user's normal profile. */
   partition?: string
   zoom: ZoomStore
+  siteCss: SiteCssStore
   /** Where visits are recorded; null to record nothing. */
   history: HistoryStore | null
   favicons: FaviconStore
@@ -198,12 +213,17 @@ export interface TabManagerOptions {
 }
 
 /**
- * Owns every tab of one window. Each tab is one WebContentsView; only the active one is attached,
- * so background tabs cost no compositing.
+ * Owns every tab of one window. Each tab is one WebContentsView; only the active one is attached (in
+ * split view, the one next to it as well), so background tabs cost no compositing.
  */
 export class TabManager {
   private tabs: Tab[] = []
   private activeId: number | null = null
+  /** What is on screen: the active tab, or two tabs from left to right. */
+  private shown: Tab[] = []
+  private splits: Split[] = []
+  private groups: TabGroup[] = []
+  private nextGroup = 1
   private nextId = 1
   private closed: string[] = []
   private notifyTimer: NodeJS.Timeout | null = null
@@ -215,6 +235,16 @@ export class TabManager {
     return this.tabs.find((t) => t.id === this.activeId)
   }
 
+  /** The tabs on screen, the active one first. */
+  get shownIds(): number[] {
+    const ids = this.shown.map((t) => t.id)
+    return ids.sort((a, b) => Number(b === this.activeId) - Number(a === this.activeId))
+  }
+
+  private byId(id: number | null): Tab | undefined {
+    return this.tabs.find((t) => t.id === id)
+  }
+
   idOf(wc: WebContents): number | undefined {
     return this.tabs.find((t) => t.view.webContents === wc)?.id
   }
@@ -223,12 +253,17 @@ export class TabManager {
     const nav = this.active?.wc.navigationHistory
     return {
       tabs: this.tabs.map((t) =>
-        t.info(this.o.blocker.isLetThrough(readerSource(t.displayUrl) ?? t.displayUrl)),
+        t.info(
+          this.o.blocker.isLetThrough(readerSource(t.displayUrl) ?? t.displayUrl),
+          this.partnerOf(t.id),
+        ),
       ),
       activeId: this.activeId,
       canGoBack: !!nav?.canGoBack(),
       canGoForward: !!nav?.canGoForward(),
       bookmarked: !!this.active && this.o.isBookmarked(this.active.displayUrl),
+      groups: this.groups,
+      split: this.splitOf(this.activeId) ?? null,
       storeOffer: this.o.extensions?.storeOffer(this.active?.displayUrl ?? '') ?? null,
     }
   }
@@ -256,38 +291,61 @@ export class TabManager {
 
   snapshot(): SavedWindow | null {
     if (!this.tabs.length) return null
+    const place = (id: number) => this.tabs.findIndex((t) => t.id === id)
     return {
       tabs: this.tabs.map((t) => {
         const url = t.displayUrl
-        return { url: isTabUrl(url) ? url : NEWTAB_URL, title: t.info().title, pinned: t.pinned }
+        return {
+          url: isTabUrl(url) ? url : NEWTAB_URL,
+          title: t.info().title,
+          pinned: t.pinned,
+          group: t.group,
+        }
       }),
       active: Math.max(
         0,
         this.tabs.findIndex((t) => t.id === this.activeId),
       ),
+      groups: this.groups,
+      splits: this.splits.map((s) => ({ ...s, left: place(s.left), right: place(s.right) })),
     }
   }
 
   /** Recreate saved tabs. Only the active one loads now; the rest load when first shown. */
   restore(saved: SavedWindow): void {
+    this.groups = saved.groups.map((g) => ({ ...g }))
+    this.nextGroup = Math.max(0, ...saved.groups.map((g) => g.id)) + 1
     for (const s of saved.tabs) {
       const tab = new Tab(this.nextId++, this.o.partition)
       this.wire(tab)
       tab.pending = s.url
       tab.title = s.title
       tab.pinned = s.pinned
+      tab.group = this.groups.some((g) => g.id === s.group) ? s.group : null
       tab.favicon = this.o.favicons.get(s.url)
       this.tabs.push(tab)
     }
+    for (const s of saved.splits) {
+      const [left, right] = [this.tabs[s.left]?.id, this.tabs[s.right]?.id]
+      const free = (id?: number): id is number => id !== undefined && !this.splitOf(id)
+      if (free(left) && free(right) && left !== right)
+        this.splits.push({ left, right, ratio: s.ratio })
+    }
     const active = this.tabs[saved.active] ?? this.tabs[0]
+    this.arrange()
     if (active) this.activate(active.id)
   }
 
-  create(url?: string, opts: { activate?: boolean; index?: number } = {}): Tab {
+  create(
+    url?: string,
+    opts: { activate?: boolean; index?: number; group?: number | null } = {},
+  ): Tab {
     const tab = new Tab(this.nextId++, this.o.partition)
     this.wire(tab)
     const at = opts.index ?? this.tabs.length
+    tab.group = opts.group ?? null
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)
+    this.arrange()
     const target = url ?? NEWTAB_URL
     if (isTabUrl(target) || isExtensionPage(target)) {
       tab.requested = target
@@ -301,21 +359,161 @@ export class TabManager {
   activate(id: number): void {
     const next = this.tabs.find((t) => t.id === id)
     if (!next || next.id === this.activeId) return
-    const prev = this.active
-    if (prev) {
-      prev.wc.stopFindInPage('clearSelection')
-      this.o.win.contentView.removeChildView(prev.view)
-      prev.shownAt = Date.now()
-    }
-    this.activeId = id
-    next.wake()
-    this.o.attach(next.view)
-    this.layout()
-    this.o.extensions?.selectTab(next.wc)
+    this.setActive(next)
+    this.show()
     if (next.displayUrl) next.wc.focus()
     else this.o.onBlankActive()
-    this.notify()
     this.sleepIdle()
+  }
+
+  private setActive(tab: Tab): void {
+    this.active?.wc.stopFindInPage('clearSelection')
+    this.activeId = tab.id
+    this.o.extensions?.selectTab(tab.wc)
+    this.notify()
+  }
+
+  /** Bring what is on screen in line with the active tab and its split. */
+  private show(): void {
+    const split = this.splitOf(this.activeId)
+    const wanted = (split ? [split.left, split.right] : [this.activeId]).flatMap(
+      (id) => this.byId(id) ?? [],
+    )
+    const before = this.shown
+    this.shown = wanted
+    for (const tab of before) {
+      if (wanted.includes(tab)) continue
+      this.o.win.contentView.removeChildView(tab.view)
+      tab.shownAt = Date.now()
+    }
+    for (const tab of wanted) {
+      if (before.includes(tab)) continue
+      tab.wake()
+      this.o.attach(tab.view)
+    }
+    this.layout()
+    this.notify()
+  }
+
+  // --- split view ---
+
+  private splitOf(id: number | null): Split | undefined {
+    return this.splits.find((s) => s.left === id || s.right === id)
+  }
+
+  private partnerOf(id: number): number | null {
+    const s = this.splitOf(id)
+    return s ? (s.left === id ? s.right : s.left) : null
+  }
+
+  /** Show a tab to the right of the active one; without one (or the active one itself), a new tab. */
+  split(id?: number, url?: string): void {
+    const { active } = this
+    if (!active) return
+    const other =
+      id === undefined || id === active.id
+        ? this.create(url, {
+            activate: false,
+            index: this.indexAfter(active),
+            group: active.group,
+          })
+        : this.byId(id)
+    if (!other || this.partnerOf(active.id) === other.id) return
+    this.splits = this.splits.filter(
+      (s) => ![s.left, s.right].some((x) => x === active.id || x === other.id),
+    )
+    this.splits.push({ left: active.id, right: other.id, ratio: 0.5 })
+    this.show()
+    this.activate(other.id)
+  }
+
+  unsplit(id: number): void {
+    this.splits = this.splits.filter((s) => s.left !== id && s.right !== id)
+    this.show()
+  }
+
+  toggleSplit(): void {
+    if (this.activeId === null) return
+    if (this.splitOf(this.activeId)) this.unsplit(this.activeId)
+    else this.split()
+  }
+
+  swapSides(id: number): void {
+    const s = this.splitOf(id)
+    if (!s) return
+    Object.assign(s, { left: s.right, right: s.left, ratio: 1 - s.ratio })
+    this.show()
+  }
+
+  splitRatio(id: number, ratio: number): void {
+    const s = this.splitOf(id)
+    if (!s) return
+    s.ratio = ratio
+    this.layout()
+    this.notify()
+  }
+
+  // --- groups ---
+
+  /** Keep the tabs in order, and forget groups that have no tabs left. */
+  private arrange(): void {
+    this.tabs = arrange(this.tabs)
+    this.groups = this.groups.filter((g) => this.tabs.some((t) => t.group === g.id))
+    this.notify()
+  }
+
+  newGroup(id: number): void {
+    const tab = this.byId(id)
+    if (!tab) return
+    const group = {
+      id: this.nextGroup++,
+      name: '',
+      colour: nextColour(GroupColour.options, this.groups),
+      collapsed: false,
+    }
+    this.groups.push(group)
+    tab.pinned = false
+    tab.group = group.id
+    this.arrange()
+  }
+
+  setGroup(id: number, group: number | null): void {
+    const tab = this.byId(id)
+    if (!tab || (group !== null && !this.groups.some((g) => g.id === group))) return
+    const old = tab.group
+    tab.pinned = false
+    tab.group = group
+    if (old !== null || group !== null) {
+      // To the end of the group it joins, or just behind the one it leaves.
+      const rest = this.tabs.filter((t) => t !== tab)
+      const last = rest.findLastIndex((t) => t.group === (group ?? old))
+      rest.splice(last < 0 ? this.tabs.indexOf(tab) : last + 1, 0, tab)
+      this.tabs = rest
+    }
+    this.arrange()
+  }
+
+  editGroup(id: number, change: Partial<Pick<TabGroup, 'name' | 'colour' | 'collapsed'>>): void {
+    this.groups = this.groups.map((g) =>
+      g.id === id
+        ? {
+            id,
+            name: change.name ?? g.name,
+            colour: change.colour ?? g.colour,
+            collapsed: change.collapsed ?? g.collapsed,
+          }
+        : g,
+    )
+    this.notify()
+  }
+
+  ungroup(id: number): void {
+    for (const t of this.tabs) if (t.group === id) t.group = null
+    this.arrange()
+  }
+
+  closeGroup(id: number): void {
+    for (const t of this.tabs.filter((x) => x.group === id)) this.close(t.id)
   }
 
   /** Put the tabs to sleep that haven't been looked at for a while and aren't doing anything. */
@@ -328,7 +526,7 @@ export class TabManager {
     const url = wc.getURL()
     return maySleep(
       {
-        active: tab.id === this.activeId,
+        active: this.shown.includes(tab),
         pinned: tab.pinned,
         settled: !tab.pending && isLoadable(url) && !wc.isLoading(),
         playing: tab.audible || (wc.audioMuted && tab.playing),
@@ -369,14 +567,17 @@ export class TabManager {
       this.closed.push(url)
       if (this.closed.length > MAX_CLOSED) this.closed.shift()
     }
+    const partner = this.partnerOf(id)
+    this.splits = this.splits.filter((s) => s.left !== id && s.right !== id)
     this.tabs.splice(i, 1)
+    this.arrange()
     this.o.onTabReset(id)
     if (this.activeId === id) {
-      this.o.win.contentView.removeChildView(tab.view)
       this.activeId = null
-      const neighbour = this.tabs[Math.min(i, this.tabs.length - 1)]
-      if (neighbour) this.activate(neighbour.id)
-    }
+      const next = this.byId(partner) ?? this.tabs[Math.min(i, this.tabs.length - 1)]
+      if (next) this.activate(next.id)
+      else this.show()
+    } else if (this.shown.includes(tab)) this.show()
     if (!tab.wc.isDestroyed()) tab.wc.close()
     if (this.tabs.length === 0) this.o.win.close()
     else this.notify()
@@ -387,6 +588,7 @@ export class TabManager {
     if (this.countTimer) clearTimeout(this.countTimer)
     for (const t of this.tabs) if (!t.wc.isDestroyed()) t.wc.close()
     this.tabs = []
+    this.shown = []
     this.activeId = null
   }
 
@@ -402,19 +604,22 @@ export class TabManager {
   duplicate(id: number): void {
     const t = this.tabs.find((x) => x.id === id)
     if (!t) return
-    this.create(t.displayUrl || undefined, { index: this.tabs.indexOf(t) + 1 })
+    this.create(t.displayUrl || undefined, { index: this.indexAfter(t), group: t.group })
   }
 
   move(id: number, index: number): void {
     const from = this.tabs.findIndex((t) => t.id === id)
     const tab = this.tabs[from]
     if (!tab) return
+    // Dropped on a tab in a group, it joins that group; on one that isn't, it leaves its own.
+    const target = this.tabs[index]
+    if (target && target !== tab) tab.group = target.group
     this.tabs.splice(from, 1)
     // Pinned tabs stay in front of unpinned ones.
     const pinnedCount = this.tabs.filter((t) => t.pinned).length
     const clamped = tab.pinned ? Math.min(index, pinnedCount) : Math.max(index, pinnedCount)
     this.tabs.splice(Math.min(clamped, this.tabs.length), 0, tab)
-    this.notify()
+    this.arrange()
   }
 
   pin(id: number, pinned: boolean): void {
@@ -573,10 +778,9 @@ export class TabManager {
     if (host) tab.wc.setZoomLevel(this.o.zoom.get(host))
   }
 
-  /** Put the active page back on top of the window (after the chrome UI was raised for a popover). */
-  raiseActive(): void {
-    const tab = this.active
-    if (tab) this.o.win.contentView.addChildView(tab.view)
+  /** Put the pages on screen back on top of the window (after the chrome UI was raised for a popover). */
+  raiseShown(): void {
+    for (const tab of this.shown) this.o.win.contentView.addChildView(tab.view)
   }
 
   /** Recolour the internal pages that are open. */
@@ -585,16 +789,39 @@ export class TabManager {
       if (wc.getURL().startsWith('boogle://')) void wc.insertCSS(css).catch(() => {})
   }
 
+  /** The user's own CSS for the site, if there is any, in place of what was there. */
+  private async styleSite(tab: Tab): Promise<void> {
+    const { wc } = tab
+    const css = this.o.siteCss.get(wc.getURL())
+    const run = ++tab.styleRun
+    const key = css ? await wc.insertCSS(css).catch(() => '') : ''
+    if (wc.isDestroyed() || tab.wc !== wc) return
+    const old = tab.styleRun === run ? tab.styleKey : key
+    if (tab.styleRun === run) tab.styleKey = key
+    if (old) await wc.removeInsertedCSS(old).catch(() => {})
+  }
+
+  /** The CSS of a site was changed. */
+  restyleSite(url: string): void {
+    for (const tab of this.tabs)
+      if (!tab.pending && siteHost(tab.wc.getURL()) === siteHost(url)) void this.styleSite(tab)
+  }
+
   devtools(): void {
     this.active?.wc.toggleDevTools()
   }
 
   layout(): void {
-    const tab = this.active
-    if (!tab) return
-    const { radius, ...bounds } = this.o.bounds()
-    tab.view.setBounds(bounds)
-    tab.view.setBorderRadius(radius)
+    const { radius, ...card } = this.o.bounds()
+    const split = this.splitOf(this.activeId)
+    const cards = split ? splitCards(card, split.ratio) : [card]
+    // A video that fills the screen does so alone.
+    const filling = this.shown.find((t) => t.filling)
+    this.shown.forEach((tab, i) => {
+      tab.view.setVisible(!filling || filling === tab)
+      tab.view.setBounds(filling === tab ? card : (cards[i] ?? card))
+      tab.view.setBorderRadius(radius)
+    })
   }
 
   /** Use the first of the page's icons that works. */
@@ -620,6 +847,20 @@ export class TabManager {
     const wc = tab.wc
     this.o.extensions?.addTab(wc, this.o.win)
     const changed = () => this.notify()
+    // Using the other page of a split makes it the active one.
+    const used = () => {
+      if (tab.wc === wc && tab.id !== this.activeId && this.shown.includes(tab)) this.setActive(tab)
+    }
+    wc.on('focus', used)
+    wc.on('input-event', (_e, input) => {
+      if (input.type === 'mouseDown') used()
+    })
+    const fill = (on: boolean) => () => {
+      tab.filling = on
+      this.layout()
+    }
+    wc.on('enter-html-full-screen', fill(true))
+    wc.on('leave-html-full-screen', fill(false))
     wc.on('did-start-loading', changed)
     wc.on('did-stop-loading', () => {
       changed()
@@ -644,6 +885,8 @@ export class TabManager {
       tab.blocked = new Map([[tab.site, count]])
       tab.blockedBefore = new Map()
       this.o.blocker.pageStarted(wc)
+      tab.styleKey = ''
+      void this.styleSite(tab)
       this.o.onTabReset(tab.id)
       this.applyRememberedZoom(tab)
       changed()
@@ -722,6 +965,7 @@ export class TabManager {
         this.create(url, {
           activate: disposition !== 'background-tab',
           index: this.indexAfter(tab),
+          group: tab.group,
         })
       }
       return { action: 'deny' }
@@ -731,7 +975,10 @@ export class TabManager {
         win: this.o.win,
         searchUrl: this.o.searchUrl,
         extra: this.o.extensions?.menuItems(wc, params) ?? [],
-        openTab: (url, activate) => this.create(url, { activate, index: this.indexAfter(tab) }),
+        openTab: (url, activate) =>
+          this.create(url, { activate, index: this.indexAfter(tab), group: tab.group }),
+        openSplit: (url) => this.split(undefined, url),
+        screenshot: (at) => this.o.onCommand({ type: 'screenshot', at }, 'page'),
       }),
     )
     wc.on('before-input-event', (e, input: Input) => this.handleInput(e, input, 'page'))

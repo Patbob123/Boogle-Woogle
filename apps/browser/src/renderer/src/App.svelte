@@ -10,6 +10,7 @@ import type {
   WindowLayout,
 } from '@boogle/protocol'
 import { PERMISSIONS } from '../../permissions'
+import { splitCards } from '../../split'
 import AppMenu from './AppMenu.svelte'
 import BookmarkEditor from './BookmarkEditor.svelte'
 import Bookmarks from './Bookmarks.svelte'
@@ -28,6 +29,8 @@ let tabsState = $state<TabsState>({
   canGoBack: false,
   canGoForward: false,
   bookmarked: false,
+  groups: [],
+  split: null,
   storeOffer: null,
 })
 let bar = $state<BookmarksBar>({ visible: false, items: [] })
@@ -114,8 +117,39 @@ function mouseAt(distance: number) {
     }, 150)
   }
 }
+const card = $derived({
+  x: cardSides.left,
+  y: cardTop,
+  width: width - cardSides.left - cardSides.right,
+  height: height - cardTop - 8,
+})
+const split = $derived(tabsState.split)
+const cards = $derived(
+  (split ? splitCards(card, split.ratio) : [card]).map((rect, i) => ({
+    rect,
+    tab: split ? tabsState.tabs.find((t) => t.id === (i ? split.right : split.left)) : active,
+  })),
+)
 // A new tab page brings its own tint, but until it has loaded the card would be a hole.
-const blank = $derived(!active || (active.url === '' && active.loading))
+const holes = $derived(
+  cards.filter(({ tab }) => tab && (tab.url !== '' || !tab.loading)).map((c) => c.rect),
+)
+
+// Dragging the gap between two pages. This UI is above them meanwhile, so it gets every mouse move. It
+// goes there as soon as the mouse is on the gap: doing so after the press can cancel the drag.
+let onGap = $state(false)
+let resizing = $state(false)
+$effect(() => {
+  // Without a split there is no gap to leave.
+  if (!split) onGap = resizing = false
+})
+function resize(e: PointerEvent) {
+  if (!(e.buttons & 1)) resizing = false
+  if (!resizing || !split) return
+  const share = (e.clientX - card.x - 4) / (card.width - 8)
+  const ratio = Math.min(0.8, Math.max(0.2, share))
+  window.boogle.tabAction({ type: 'splitRatio', id: split.left, ratio })
+}
 
 const nav = window.boogle.navAction
 
@@ -160,7 +194,7 @@ function showReload() {
 
 // Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
-  window.boogle.setOverlay(ui.popover !== null || peek)
+  window.boogle.setOverlay(ui.popover !== null || peek || onGap || resizing)
 })
 // Switching tabs dismisses popovers.
 const activeTabId = $derived(tabsState.activeId)
@@ -170,11 +204,40 @@ $effect(() => {
 })
 </script>
 
-<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => mouseAt(fromEdge(e))} />
-<svelte:document onmouseleave={() => mouseAt(Infinity)} />
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => {
+  mouseAt(fromEdge(e))
+  resize(e)
+}} onpointerup={() => (resizing = false)} />
+<svelte:document onmouseleave={() => {
+  mouseAt(Infinity)
+  onGap = false
+}} />
 
 <div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
-  <div class="tint" style:clip-path={blank ? 'none' : tintPath(width, height, cardTop, cardSides)}></div>
+  <div class="tint" style:clip-path={tintPath(width, height, holes)}></div>
+  {#if split && cards[1]}
+    {#each cards as { rect, tab }, i (i)}
+      {#if tab?.id === tabsState.activeId}
+        <div class="ring" style:left="{rect.x - 2}px" style:top="{rect.y - 2}px" style:width="{rect.width}px" style:height="{rect.height}px"></div>
+      {/if}
+    {/each}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="gap"
+      class:resizing
+      title="Drag to resize, double click for equal halves"
+      style:left="{cards[1].rect.x - 8}px"
+      style:top="{card.y}px"
+      style:height="{card.height}px"
+      onpointerdown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        resizing = true
+      }}
+      onpointerenter={() => (onGap = true)}
+      onpointerleave={() => (onGap = false)}
+      ondblclick={() => window.boogle.tabAction({ type: 'splitRatio', id: split.left, ratio: 0.5 })}
+    ></div>
+  {/if}
   <div class="bars">
     <header class="top">
       <div class="controls">
@@ -182,7 +245,7 @@ $effect(() => {
         <button class="dot min" aria-label="Minimize" onclick={() => window.boogle.windowControl('minimize')}></button>
         <button class="dot max" aria-label="Maximize" onclick={() => window.boogle.windowControl('maximize')}></button>
       </div>
-      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} />
+      <TabStrip tabs={tabsState.tabs} activeId={tabsState.activeId} vertical={layout.zen !== null} groups={tabsState.groups} />
     </header>
     <div class="toolbar">
       <div class="nav">
@@ -336,6 +399,30 @@ $effect(() => {
       color-mix(in srgb, var(--tint-base) var(--opacity), transparent),
       color-mix(in srgb, color-mix(in srgb, var(--tint-base) 80%, var(--accent)) var(--opacity), transparent)
     );
+  }
+  /* Split view: which page is the active one, and the handle between the two. */
+  .ring {
+    position: fixed;
+    border: 2px solid color-mix(in srgb, var(--accent) 75%, transparent);
+    border-radius: 14px;
+    pointer-events: none;
+  }
+  .gap {
+    position: fixed;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .gap::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 20px) 2px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-active);
+    transition: background 0.12s;
+  }
+  .gap:is(:hover, .resizing)::after {
+    background: var(--accent);
   }
   .frame.fullscreen {
     display: none;

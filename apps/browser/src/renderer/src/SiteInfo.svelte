@@ -10,13 +10,15 @@ import { ui } from './ui.svelte'
 let { blocked }: { blocked: number } = $props()
 
 let info = $state<SiteInfo | null>(null)
-let view = $state<'main' | 'connection' | 'cookies' | 'settings'>('main')
+let view = $state<'main' | 'connection' | 'cookies' | 'settings' | 'css'>('main')
 /** Something was changed that the page only notices when it asks again. */
 let changed = $state(false)
 /** The popover follows the height of what it shows, so going from one view to another glides. */
 let height = $state(0)
 /** Under the button, but never outside the window. */
-const left = $derived(Math.max(8, Math.min(ui.siteAt, window.innerWidth - 318)))
+const left = $derived(
+  Math.max(8, Math.min(ui.siteAt, window.innerWidth - (view === 'css' ? 448 : 318))),
+)
 
 $effect(() => {
   if (ui.popover === 'siteinfo') void window.boogle.getSiteInfo().then((i) => (info = i))
@@ -33,6 +35,7 @@ const TITLES = {
   connection: 'Connection',
   cookies: 'Cookies and site data',
   settings: 'Site settings',
+  css: 'Your own CSS',
 }
 const ANSWERS = [
   ['Ask', null],
@@ -47,6 +50,15 @@ async function allow(origin: string, kind: PermissionKind, answer: boolean | nul
   changed = true
   info = await window.boogle.getSiteInfo()
 }
+/** Tab indents, as in an editor; Escape still leaves. */
+function indent(e: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
+  if (e.key !== 'Tab' || e.shiftKey) return
+  e.preventDefault()
+  const area = e.currentTarget
+  area.setRangeText('  ', area.selectionStart, area.selectionEnd, 'end')
+  area.dispatchEvent(new Event('input'))
+}
+const focus = (e: HTMLElement) => e.focus()
 function done(run: () => void) {
   run()
   ui.popover = null
@@ -56,7 +68,7 @@ function done(run: () => void) {
 {#if ui.popover === 'siteinfo' && info}
   {@const { origin, permissions, adblock } = info}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="pop" style:left="{left}px" style:height={height ? `${height}px` : null} in:pop onclick={(e) => e.stopPropagation()}>
+  <div class="pop" class:wide={view === 'css'} style:left="{left}px" style:height={height ? `${height}px` : null} in:pop onclick={(e) => e.stopPropagation()}>
     <div class="size" bind:offsetHeight={height}>
       {#key view}
         <div class="view" in:fly={{ x: view === 'main' ? -28 : 28, duration: duration(200), easing: cubicOut }}>
@@ -94,6 +106,9 @@ function done(run: () => void) {
             <button class="row" style:--i={3 + permissions.length} onclick={() => (view = 'settings')}>
               <Icon name="settings" /><span>Site settings</span><Icon name="forward" />
             </button>
+            <button class="row" style:--i={4 + permissions.length} onclick={() => (view = 'css')}>
+              <Icon name="brush" /><span>Your own CSS</span>{#if info.css}<small>On</small>{/if}<Icon name="forward" />
+            </button>
           {:else if view === 'connection'}
             <p>
               {secure
@@ -123,6 +138,22 @@ function done(run: () => void) {
             <button class="row" style:--i={PermissionKind.options.length} onclick={() => done(() => act({ type: 'settings', origin }))}>
               <Icon name="tune" /><span>Open in Settings</span><Icon name="external" />
             </button>
+          {:else if view === 'css'}
+            <textarea
+              aria-label="CSS for this site"
+              placeholder={'body {\n  font-family: serif;\n}'}
+              spellcheck="false"
+              maxlength="100000"
+              value={info.css}
+              use:focus
+              onkeydown={indent}
+              oninput={(e) => {
+                const css = e.currentTarget.value
+                if (info) info.css = css
+                act({ type: 'css', origin, css })
+              }}
+            ></textarea>
+            <p>Used and saved as you type. If nothing happens, the site may insist on its own: add <code>!important</code>. Empty it to go back.</p>
           {:else}
             <p>This site can read {cookies}. They keep you signed in and remember your choices.</p>
             <button class="danger" onclick={() => done(() => act({ type: 'clearData', origin }))}>Delete and reload</button>
@@ -147,7 +178,33 @@ function done(run: () => void) {
     background: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     transform-origin: 14px 0;
-    transition: height 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition:
+      height 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+      width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+      left 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .pop.wide {
+    width: 440px;
+  }
+  textarea {
+    display: block;
+    width: calc(100% - 12px);
+    height: 220px;
+    box-sizing: border-box;
+    margin: 2px 6px 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    outline: none;
+    resize: none;
+    background: var(--surface);
+    color: var(--text);
+    font: 12px / 1.5 monospace;
+    white-space: pre;
+    tab-size: 2;
+  }
+  textarea:focus {
+    border-color: var(--accent);
   }
   .view {
     padding: 6px;

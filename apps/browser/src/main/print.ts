@@ -8,9 +8,9 @@ const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 const isPdf = (wc: WebContents): boolean =>
   wc.mainFrame.frames.some((f) => f.url.startsWith(PDF_VIEWER))
 
-export function pdfName(title: string): string {
+export function fileName(title: string, extension: string): string {
   const safe = title.replace(/[\s/\\\p{Cc}]+/gu, ' ').replace(/^[. ]+/, '')
-  return `${safe.slice(0, 100).trim() || 'page'}.pdf`
+  return `${safe.slice(0, 100).trim() || 'page'}.${extension}`
 }
 
 export async function savePdf(wc: WebContents, win: BaseWindow): Promise<void> {
@@ -18,7 +18,7 @@ export async function savePdf(wc: WebContents, win: BaseWindow): Promise<void> {
   if (isPdf(wc)) return wc.downloadURL(wc.getURL())
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     title: 'Save page as PDF',
-    defaultPath: join(app.getPath('downloads'), pdfName(wc.getTitle())),
+    defaultPath: join(app.getPath('downloads'), fileName(wc.getTitle(), 'pdf')),
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   })
   if (canceled || !filePath || wc.isDestroyed()) return

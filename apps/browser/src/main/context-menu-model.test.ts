@@ -17,7 +17,17 @@ const ids = (p: Partial<MenuParams>) =>
 
 describe('buildMenuModel', () => {
   it('shows page items on empty space', () => {
-    expect(ids({})).toEqual(['back', 'forward', 'reload', '-', 'print', 'savePdf', '-', 'inspect'])
+    expect(ids({})).toEqual([
+      'back',
+      'forward',
+      'reload',
+      '-',
+      'print',
+      'savePdf',
+      '-',
+      'screenshot',
+      'inspect',
+    ])
   })
   it('reflects history state', () => {
     const m = buildMenuModel(base, nav)
@@ -28,8 +38,10 @@ describe('buildMenuModel', () => {
     expect(ids({ linkURL: 'https://a.com' })).toEqual([
       'openLink',
       'openLinkBackground',
+      'openLinkSplit',
       'copyLink',
       '-',
+      'screenshot',
       'inspect',
     ])
   })
@@ -57,6 +69,7 @@ describe('buildMenuModel', () => {
       'paste',
       'selectAll',
       '-',
+      'screenshot',
       'inspect',
     ])
   })

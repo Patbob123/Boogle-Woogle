@@ -43,6 +43,7 @@ import type { Bookmark } from './profile/bookmarks'
 import type { SavedWindow } from './profile/session'
 import { clearSite, siteCookies } from './profile/site-data'
 import type { ArticleStore } from './reader/reader'
+import { screenshot } from './screenshot'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
@@ -65,6 +66,8 @@ export interface WindowDeps {
   onClosed: (w: BrowserWindowController) => void
   /** The window is about to close; its tabs still exist. */
   onClosing: (w: BrowserWindowController) => void
+  /** Ask, then close everything and erase what boogle knows about where the user has been. */
+  burn: () => void
   /** Tabs were opened, closed, moved or navigated. */
   onTabsChanged: () => void
 }
@@ -117,6 +120,7 @@ export class BrowserWindowController {
       win: this.win,
       partition: deps.partition,
       zoom: deps.profile.zoom,
+      siteCss: deps.profile.siteCss,
       blocker: deps.blocker,
       guard: deps.guard,
       extensions: deps.extensions,
@@ -201,7 +205,9 @@ export class BrowserWindowController {
 
   /** Show the active tab's permission prompt, if it has one, and make room for it. */
   private syncPrompt(): void {
-    const prompt = this.prompts.current(this.tabs.active?.id ?? null)
+    // In split view the other page may be the one that asks.
+    const prompt =
+      this.tabs.shownIds.map((id) => this.prompts.current(id)).find((p) => p !== null) ?? null
     if ((prompt?.id ?? null) === this.shownPrompt) return
     this.shownPrompt = prompt?.id ?? null
     this.send(Channel.permissionPrompt, prompt)
@@ -285,18 +291,19 @@ export class BrowserWindowController {
     const tab = this.tabs.active
     const origin = originOf(tab?.displayUrl ?? '')
     if (!tab || !origin) return null
-    const { permissions, settings } = this.deps.profile
+    const { permissions, settings, siteCss } = this.deps.profile
     const on = this.deps.blocker.isOn(origin)
     return {
       origin,
       permissions: permissions.forOrigin(origin),
       adblock: !settings.get().blockAds ? 'disabled' : on ? 'on' : 'off',
       cookies: (await siteCookies(tab.wc.session, origin)).length,
+      css: siteCss.get(origin),
     }
   }
 
   async siteAction(a: SiteAction): Promise<void> {
-    const { adblock, permissions } = this.deps.profile
+    const { adblock, permissions, siteCss } = this.deps.profile
     switch (a.type) {
       case 'permission':
         if (a.allow === null) permissions.reset(a.origin, a.kind)
@@ -314,6 +321,10 @@ export class BrowserWindowController {
         if (this.tabs.active === tab) this.tabs.nav('reload', NEWTAB_URL)
         break
       }
+      case 'css':
+        siteCss.set(a.origin, a.css)
+        this.tabs.restyleSite(a.origin)
+        break
       case 'settings':
         this.tabs.create(`boogle://settings/permissions?site=${encodeURIComponent(a.origin)}`)
         break
@@ -335,7 +346,7 @@ export class BrowserWindowController {
   setOverlay(open: boolean): void {
     this.overlay = open
     this.win.contentView.addChildView(this.chrome)
-    if (!open) this.tabs.raiseActive()
+    if (!open) this.tabs.raiseShown()
     this.popup?.raise()
   }
 
@@ -600,12 +611,24 @@ export class BrowserWindowController {
         settings.update({ zen: !settings.get().zen })
         break
       }
+      case 'split':
+        tabs.toggleSplit()
+        break
       case 'reader':
         void tabs.toggleReader()
         break
       case 'pip':
         void tabs.pip()
         break
+      case 'burn':
+        this.deps.burn()
+        break
+      case 'screenshot': {
+        const { accent, raised, text } = this.deps.theme()
+        const colours = { accent, background: raised, text }
+        if (tabs.active?.displayUrl) void screenshot(tabs.active.wc, this.win, colours, c.at)
+        break
+      }
       case 'print':
         if (tabs.active) void print(tabs.active.wc, this.win)
         break

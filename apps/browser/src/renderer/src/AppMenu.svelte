@@ -23,10 +23,12 @@ const groups = $derived<Item[][]>([
     { icon: 'download', label: 'Downloads', keys: 'Ctrl+J', run: 'downloads' },
     { icon: 'extension', label: 'Extensions', run: 'extensions' },
     { icon: 'trash', label: 'Delete browsing data…', keys: 'Ctrl+Shift+Del', run: 'privacy' },
+    { icon: 'fire', label: 'Burn everything…', keys: 'Ctrl+Alt+B', run: 'burn' },
   ],
   [
     { icon: 'print', label: 'Print…', keys: 'Ctrl+P', run: 'print' },
     { icon: 'savePage', label: 'Save page as PDF…', run: 'savePdf' },
+    { icon: 'crop', label: 'Take a picture', keys: 'Ctrl+Shift+S', run: 'screenshot' },
     { icon: 'find', label: 'Find in page', keys: 'Ctrl+F', run: 'find' },
     { icon: 'reader', label: 'Reader mode', keys: 'Ctrl+Alt+R', run: 'reader' },
     { icon: 'pip', label: 'Picture in picture', keys: 'Ctrl+Shift+P', run: 'pip' },
@@ -40,6 +42,7 @@ const groups = $derived<Item[][]>([
     },
     { icon: 'compact', label: 'Compact mode', keys: 'Ctrl+Alt+C', run: 'compact' },
     { icon: 'zen', label: 'Zen Mode', keys: 'Ctrl+Alt+Z', run: 'zen' },
+    { icon: 'split', label: 'Split view', keys: 'Ctrl+Alt+S', run: 'split' },
   ],
   [
     { icon: 'settings', label: 'Settings', keys: 'Ctrl+,', run: 'settings' },

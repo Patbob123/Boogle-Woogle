@@ -36,6 +36,7 @@ export function buildMenuModel(p: MenuParams, nav: MenuNav): MenuEntry[] {
     groups.push([
       { id: 'openLink', label: 'Open link in new tab', arg: p.linkURL },
       { id: 'openLinkBackground', label: 'Open link in background tab', arg: p.linkURL },
+      { id: 'openLinkSplit', label: 'Open link in split view', arg: p.linkURL },
       { id: 'copyLink', label: 'Copy link address', arg: p.linkURL },
     ])
   }
@@ -79,7 +80,10 @@ export function buildMenuModel(p: MenuParams, nav: MenuNav): MenuEntry[] {
     ])
   }
 
-  groups.push([{ id: 'inspect', label: 'Inspect' }])
+  groups.push([
+    { id: 'screenshot', label: 'Take a picture of this' },
+    { id: 'inspect', label: 'Inspect' },
+  ])
 
   const out: MenuEntry[] = []
   for (const g of groups) {

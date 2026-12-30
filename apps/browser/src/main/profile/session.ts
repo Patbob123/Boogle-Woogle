@@ -1,3 +1,4 @@
+import { Split, TabGroup } from '@boogle/protocol'
 import { z } from 'zod'
 import { isTabUrl } from '../url'
 import type { Db } from './db'
@@ -6,12 +7,17 @@ const SavedTab = z.object({
   url: z.string().refine(isTabUrl),
   title: z.string(),
   pinned: z.boolean(),
+  /** Which of the window's groups it is in. */
+  group: z.number().int().nullable().default(null),
 })
 export type SavedTab = z.infer<typeof SavedTab>
 
 const SavedWindow = z.object({
   tabs: z.array(SavedTab).min(1),
   active: z.number().int().min(0),
+  groups: z.array(TabGroup).default([]),
+  /** Here `left` and `right` are places in `tabs`. */
+  splits: z.array(Split).default([]),
 })
 export type SavedWindow = z.infer<typeof SavedWindow>
 

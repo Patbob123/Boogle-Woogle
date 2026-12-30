@@ -1835,3 +1835,461 @@ test('Zen Mode puts the bars in a sidebar, on either side, also with compact mod
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+/** Pages with a title, for tests about tabs. */
+async function pages(): Promise<{ url: string; close(): void }> {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(
+      `<title>page ${req.url}</title><p>some words</p><a href="/linked">link</a><input><button onclick="document.body.requestFullscreen()">fill</button>`,
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  return { url, close: () => server.close() }
+}
+
+async function shoot(page: Page, name: string): Promise<void> {
+  const dir = process.env.BOOGLE_SHOTS
+  if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+}
+
+/** The pages on screen in the first window, from left to right. */
+const onScreen = (app: ElectronApplication) =>
+  app.evaluate(({ BaseWindow }) => {
+    const views = (BaseWindow.getAllWindows()[0]?.contentView.children ??
+      []) as Electron.WebContentsView[]
+    return views
+      .filter((v) => !v.webContents.getURL().includes('renderer/index.html') && v.getVisible())
+      .map((v) => ({ path: v.webContents.getURL().replace(/^.*\//, ''), ...v.getBounds() }))
+      .sort((a, b) => a.x - b.x)
+  })
+
+const press = (app: ElectronApplication, keyCode: string) =>
+  app.evaluate(({ webContents }, key) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+    wc?.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: ['control', 'alt'] })
+  }, keyCode)
+
+test('split view shows two tabs side by side @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await pages()
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const paths = async () => (await onScreen(app)).map((p) => p.path)
+    const choose = (tab: number, name: string) =>
+      expect(async () => {
+        if (!(await ui.getByRole('menu').isVisible()))
+          await tabs.nth(tab).click({ button: 'right' })
+        await ui.getByRole('menuitem', { name }).click({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    await go(ui, `${site.url}1`)
+    for (const n of [2, 3]) {
+      await ui.getByLabel('New tab').click()
+      await expect(tabs).toHaveCount(n)
+      await go(ui, `${site.url}${n}`)
+    }
+    await expect(tabs.last()).toContainText('page /3')
+    const whole = (await onScreen(app))[0]
+
+    await choose(0, 'Open in split view')
+    await expect.poll(paths).toEqual(['3', '1'])
+    const [left, right] = await onScreen(app)
+    expect(right.x - (left.x + left.width)).toBe(8)
+    expect(left.x).toBe(whole.x)
+    expect(left.width + right.width + 8).toBe(whole.width)
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+    await ui.waitForTimeout(300)
+    await shoot(ui, 'split')
+
+    // Clicking in the other page makes it the active one, and the address bar follows.
+    await (await pageAt(app, `${site.url}3`)).locator('input').click()
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(ui.locator('.display')).toContainText('/3')
+    await expect.poll(paths).toEqual(['3', '1'])
+
+    // Dragging the gap resizes both.
+    const gap = await ui.locator('.gap[title]').boundingBox()
+    if (!gap) throw new Error('no gap')
+    await ui.mouse.move(gap.x + 4, gap.y + 200)
+    await ui.mouse.down()
+    await ui.mouse.move(gap.x - 196, gap.y + 200, { steps: 4 })
+    await ui.mouse.up()
+    await expect.poll(async () => (await onScreen(app))[0].width).toBeLessThan(left.width - 180)
+    await choose(2, 'Swap sides')
+    await expect.poll(paths).toEqual(['1', '3'])
+
+    // Another tab shows alone, and going back brings both.
+    await tabs.nth(1).click()
+    await expect.poll(paths).toEqual(['2'])
+    await tabs.nth(0).click()
+    await expect.poll(paths).toEqual(['1', '3'])
+
+    // Something that fills the screen does so alone.
+    const first = await pageAt(app, `${site.url}1`)
+    await first.getByRole('button', { name: 'fill' }).click()
+    await ui.getByRole('alertdialog').getByRole('button', { name: 'Allow' }).click()
+    await expect.poll(paths).toEqual(['1'])
+    await expect.poll(() => first.evaluate(() => !!document.fullscreenElement)).toBe(true)
+    await first.evaluate(() => document.exitFullscreen())
+    await expect.poll(paths).toEqual(['1', '3'])
+
+    // Closing one leaves the other.
+    await tabs.first().click({ button: 'middle' })
+    await expect.poll(paths).toEqual(['3'])
+    await press(app, 'S')
+    await expect(tabs).toHaveCount(3)
+    await expect.poll(async () => (await onScreen(app)).length).toBe(2)
+    await press(app, 'S')
+    await expect.poll(async () => (await onScreen(app)).length).toBe(1)
+    await expect(ui.locator('.gap[title]')).toHaveCount(0)
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('split view is back after a restart @relaunch', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await pages()
+  let app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const paths = async () => (await onScreen(app)).map((p) => p.path)
+    await go(ui, `${site.url}1`)
+    await expect(ui.getByRole('tab').first()).toContainText('page /1')
+    await press(app, 'S')
+    await expect(ui.getByRole('tab')).toHaveCount(2)
+    await go(ui, `${site.url}2`)
+    await expect.poll(paths).toEqual(['1', '2'])
+    await quit(app)
+    app = await launch(home)
+    await expect.poll(paths).toEqual(['1', '2'])
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('tabs can be put in coloured groups that fold and are saved @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await pages()
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const names = () =>
+      tabs.evaluateAll((all) =>
+        all
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+          .map((t) => t.querySelector('.title')?.textContent?.replace('page /', '')),
+      )
+    const tab = (n: number) => tabs.filter({ hasText: `page /${n}` })
+    const choose = (n: number, name: string) =>
+      expect(async () => {
+        if (!(await ui.getByRole('menu').isVisible())) await tab(n).click({ button: 'right' })
+        await ui.getByRole('menuitem', { name }).click({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    await go(ui, `${site.url}1`)
+    for (const n of [2, 3, 4]) {
+      await ui.getByLabel('New tab').click()
+      await expect(tabs).toHaveCount(n)
+      await go(ui, `${site.url}${n}`)
+    }
+    await expect(tab(4)).toBeVisible()
+
+    await choose(1, 'New group')
+    const name = ui.getByLabel('Group name')
+    await expect(name).toBeFocused()
+    await name.fill('Media')
+    await ui.getByRole('radio', { name: 'green' }).click()
+    await expect(ui.getByRole('radio', { name: 'green' })).toHaveAttribute('aria-checked', 'true')
+    await shoot(ui, 'group-edit')
+    await name.press('Enter')
+    const group = ui.getByRole('button', { name: 'Tab group Media' })
+    await expect(group).toBeVisible()
+
+    // A tab that joins moves next to the others in it.
+    await choose(3, 'Move to Media')
+    await expect.poll(names).toEqual(['1', '3', '2', '4'])
+    const box = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())?.x ?? 0
+    expect(await box(group)).toBeLessThan(await box(tab(1)))
+    await ui.waitForTimeout(300)
+    await shoot(ui, 'groups')
+    await press(app, 'Z')
+    await ui.waitForTimeout(400)
+    await shoot(ui, 'groups-zen')
+    await press(app, 'Z')
+
+    await group.click()
+    await expect.poll(names).toEqual(['2', '4'])
+    await expect(group).toContainText('2')
+    await group.click()
+    await expect.poll(names).toEqual(['1', '3', '2', '4'])
+
+    // Saved with the session.
+    await expect
+      .poll(() => {
+        const db = new DatabaseSync(join(home, '.config', 'boogle', 'boogle.sqlite'))
+        const row = db.prepare('SELECT value FROM session').get() as { value: string }
+        db.close()
+        const [w] = JSON.parse(row.value)
+        return [
+          w.groups.map((g: { name: string; colour: string }) => [g.name, g.colour]),
+          w.tabs.map((t: { group: number | null }) => t.group),
+        ]
+      })
+      .toEqual([[['Media', 'green']], [1, 1, null, null]])
+
+    await choose(3, 'Remove from group')
+    await expect.poll(names).toEqual(['1', '3', '2', '4'])
+    await expect(async () => {
+      if (!(await name.isVisible())) await group.click({ button: 'right' })
+      await ui.getByRole('button', { name: 'Close group and its tabs' }).click({ timeout: 500 })
+    }).toPass({ timeout: 10_000 })
+    await expect.poll(names).toEqual(['3', '2', '4'])
+    await expect(group).toHaveCount(0)
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a picture of an element can be copied or saved, also what is out of view @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>Shapes / one</title><body style="margin:0">
+      <div id="small" style="width:200px;height:100px;background:rgb(0,128,0)" onclick="document.title='clicked'"></div>
+      <div id="tall" style="width:300px;height:3000px;background:linear-gradient(rgb(255,0,0) 50%,rgb(0,0,255) 50%)"></div>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, url)
+    const page = await pageAt(app, url)
+    await expect(ui.getByRole('tab').first()).toContainText('Shapes')
+    const file = join(home, 'shot.png')
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async (...args: unknown[]) => {
+        Object.assign(globalThis, { suggested: (args[1] as { defaultPath: string }).defaultPath })
+        return { canceled: false, filePath }
+      }
+    }, file)
+    /** Size, and the colours near the top and the bottom. */
+    const picture = () =>
+      app.evaluate(({ nativeImage }, path) => {
+        const image = nativeImage.createFromPath(path)
+        const { width, height } = image.getSize()
+        const bits = image.toBitmap()
+        const colour = (y: number) => {
+          const i = (y * width + 20) * 4
+          return [bits[i + 2], bits[i + 1], bits[i]]
+        }
+        return { width, height, top: colour(5), bottom: colour(height - 5) }
+      }, file)
+    const start = async () => {
+      // The note that a picture was copied has to be gone, or it looks like the picker.
+      await expect.poll(() => page.evaluate(() => document.documentElement.children.length)).toBe(2)
+      await app.evaluate(({ webContents }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+        wc?.sendInputEvent({ type: 'keyDown', keyCode: 'S', modifiers: ['control', 'shift'] })
+      })
+      await expect.poll(() => page.evaluate(() => document.documentElement.children.length)).toBe(3)
+    }
+    const density = await page.evaluate(() => devicePixelRatio)
+
+    await start()
+    await page.mouse.move(100, 50)
+    await page.mouse.click(100, 50)
+    await page.waitForTimeout(150)
+    await shoot(page, 'picker')
+    // Its buttons are under the element: copy, save, cancel.
+    await page.mouse.click(95, 130)
+    await expect.poll(() => existsSync(file)).toBe(true)
+    await expect.poll(picture).toEqual({
+      width: 200 * density,
+      height: 100 * density,
+      top: [0, 128, 0],
+      bottom: [0, 128, 0],
+    })
+    expect(await app.evaluate(() => (globalThis as { suggested?: string }).suggested)).toMatch(
+      /\/Shapes one\.png$/,
+    )
+    // The page never saw the click, and nothing of the picker is left in it.
+    expect(await page.title()).toBe('Shapes / one')
+    expect(await page.evaluate(() => document.documentElement.children.length)).toBe(2)
+
+    // Taller than the window, zoomed and scrolled: all of it, at the right place.
+    rmSync(file)
+    await app.evaluate(({ webContents }, u) => {
+      webContents
+        .getAllWebContents()
+        .find((w) => w.getURL() === u)
+        ?.setZoomFactor(1.5)
+    }, url)
+    await page.evaluate(() => scrollTo(0, 700))
+    await start()
+    await page.mouse.click(100, 200)
+    await page.waitForTimeout(150)
+    await shoot(page, 'picker-tall')
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(() => app.evaluate(async ({ clipboard }) => clipboard.has('image/png')))
+      .toBe(true)
+    await start()
+    await page.mouse.click(100, 200)
+    await page.waitForTimeout(150)
+    const zoomed = await page.evaluate(() => devicePixelRatio)
+    // "Save…" by position: the bar is at the top, as the element starts above the window.
+    await page.mouse.click(109, 26)
+    await expect.poll(() => existsSync(file)).toBe(true)
+    await expect.poll(picture).toEqual({
+      width: 300 * zoomed,
+      height: 3000 * zoomed,
+      top: [255, 0, 0],
+      bottom: [0, 0, 255],
+    })
+
+    // Escape leaves without a picture.
+    await start()
+    await page.keyboard.press('Escape')
+    await expect.poll(() => page.evaluate(() => document.documentElement.children.length)).toBe(2)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('CSS of your own changes a site while you type, and stays @alone', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await pages()
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await go(ui, `${site.url}1`)
+    const page = await pageAt(app, site.url)
+    const colour = () =>
+      page.evaluate(() => getComputedStyle(document.querySelector('p') as Element).color)
+    const area = ui.getByLabel('CSS for this site')
+    const edit = () =>
+      expect(async () => {
+        if (!(await area.isVisible())) {
+          await siteInfo(ui, 'Your own CSS')
+          await ui.getByRole('button', { name: 'Your own CSS' }).click({ timeout: 3000 })
+        }
+        await expect(area).toBeVisible({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    await edit()
+    await area.fill('p { color: rgb(1, 2, 3) }')
+    await expect.poll(colour).toBe('rgb(1, 2, 3)')
+    await ui.waitForTimeout(300)
+    await shoot(ui, 'site-css')
+    // What was typed before is gone, not underneath.
+    await area.fill('p { background: red }')
+    await expect.poll(colour).toBe('rgb(0, 0, 0)')
+    await area.fill('p { color: rgb(4, 5, 6) }')
+    await expect.poll(colour).toBe('rgb(4, 5, 6)')
+    await ui.keyboard.press('Escape')
+
+    await go(ui, `${site.url}2`)
+    await expect(ui.getByRole('tab').first()).toContainText('page /2')
+    await expect.poll(colour).toBe('rgb(4, 5, 6)')
+    await edit()
+    await expect(area).toHaveValue('p { color: rgb(4, 5, 6) }')
+    await area.fill('')
+    await expect.poll(colour).toBe('rgb(0, 0, 0)')
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('burning closes every tab and erases where you have been, but not bookmarks', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'seen=1; Max-Age=9999' })
+    res.end(
+      '<title>secret place</title><script>document.title += localStorage.been ? " again" : " new"; localStorage.been = 1</script>',
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const file = join(home, '.config', 'boogle', 'boogle.sqlite')
+    const count = (table: string) => {
+      const db = new DatabaseSync(file)
+      const row = db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }
+      db.close()
+      return row.n
+    }
+    const cookies = () =>
+      app.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({})).length)
+    const answer = (response: number) =>
+      app.evaluate(({ dialog }, r) => {
+        dialog.showMessageBox = async () => {
+          Object.assign(globalThis, { asked: true })
+          return { response: r, checkboxChecked: false }
+        }
+      }, response)
+    const burn = () =>
+      app.evaluate(({ webContents }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+        wc?.sendInputEvent({ type: 'keyDown', keyCode: 'B', modifiers: ['control', 'alt'] })
+      })
+    await go(ui, `${url}private-matter`)
+    await expect(ui.getByRole('tab').first()).toContainText('secret place')
+    await expect.poll(cookies).toBe(1)
+    await expect.poll(() => count('visits')).toBe(1)
+    const db = new DatabaseSync(file)
+    db.exec("INSERT INTO bookmarks (title, url) VALUES ('keep', 'https://keep.test/')")
+    db.close()
+
+    // Cancelling changes nothing.
+    await answer(0)
+    await burn()
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as { asked?: boolean }).asked))
+      .toBe(true)
+    await ui.waitForTimeout(500)
+    expect(await cookies()).toBe(1)
+    await expect(ui.getByRole('tab')).toHaveCount(1)
+
+    await answer(1)
+    await burn()
+    await expect.poll(cookies).toBe(0)
+    await expect.poll(() => count('visits')).toBe(0)
+    expect(count('bookmarks')).toBe(1)
+    await expect
+      .poll(() => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length))
+      .toBe(1)
+    await expect.poll(() => app.windows().some((w) => w.url().startsWith(url))).toBe(false)
+    // Not even in what the database file has left over.
+    await expect
+      .poll(() =>
+        [file, `${file}-wal`]
+          .filter((f) => existsSync(f))
+          .some((f) => readFileSync(f).includes('private-matter')),
+      )
+      .toBe(false)
+    // Its storage is empty too.
+    const fresh = await chromeUi(app)
+    await go(fresh, `${url}back`)
+    await expect(fresh.getByRole('tab').first()).toContainText('secret place new')
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
