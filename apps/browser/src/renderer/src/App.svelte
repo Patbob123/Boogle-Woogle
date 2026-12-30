@@ -6,6 +6,7 @@ import type {
   HistoryEntry,
   NavAction,
   PermissionPrompt,
+  Question as QuestionInfo,
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
@@ -19,6 +20,7 @@ import { tintPath } from './display'
 import FindBar from './FindBar.svelte'
 import Icon from './Icon.svelte'
 import Omnibox from './Omnibox.svelte'
+import Question from './Question.svelte'
 import SiteInfo from './SiteInfo.svelte'
 import TabStrip from './TabStrip.svelte'
 import { ui } from './ui.svelte'
@@ -44,6 +46,7 @@ let layout = $state<WindowLayout>({
   updateReady: false,
   theme: {},
 })
+let question = $state<QuestionInfo | null>(null)
 let prompt = $state<PermissionPrompt | null>(null)
 let downloads = $state<DownloadInfo[]>([])
 let buttons = $state<ExtensionButton[]>([])
@@ -69,6 +72,10 @@ $effect(() => {
     }),
     window.boogle.onPermissionPrompt((p) => {
       prompt = p
+    }),
+    window.boogle.onQuestion((q) => {
+      question = q
+      if (q) ui.popover = null
     }),
     window.boogle.onBookmarks((b) => {
       bar = b
@@ -194,7 +201,7 @@ function showReload() {
 
 // Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
-  window.boogle.setOverlay(ui.popover !== null || peek || onGap || resizing)
+  window.boogle.setOverlay(ui.popover !== null || peek || onGap || resizing || question !== null)
 })
 // Switching tabs dismisses popovers.
 const activeTabId = $derived(tabsState.activeId)
@@ -203,6 +210,8 @@ $effect(() => {
   ui.popover = null
 })
 </script>
+
+{#if question}<Question {question} square={layout.fullscreen || layout.maximized} />{/if}
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => {
   mouseAt(fromEdge(e))

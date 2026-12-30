@@ -47,8 +47,8 @@ export class PermissionStore {
   }
 }
 
-/** Harmless enough that Chromium doesn't ask either. */
-const ALWAYS = new Set(['clipboard-sanitized-write', 'pointerLock'])
+/** Harmless enough that Chromium doesn't ask either; for the screen, choosing what to share is the answer. */
+const ALWAYS = new Set(['clipboard-sanitized-write', 'pointerLock', 'display-capture'])
 
 /**
  * Maps one of Electron's permission names to the things we ask the user about.
@@ -94,9 +94,13 @@ export function attachPermissions(
   ask: Ask,
   /** The page may use the camera or microphone from now on. */
   onCapture: (wc: WebContents) => void,
+  /** Something in the page, like a frame, has a link for another program. */
+  onExternal: (wc: WebContents, url: string) => void,
 ): void {
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (ALWAYS.has(permission)) return callback(true)
+    if (permission === 'openExternal' && wc && 'externalURL' in details && details.externalURL)
+      onExternal(wc, details.externalURL)
     const media = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
     const kinds = kindsFor(permission, media)
     const origin = originOf(details.requestingUrl ?? '')

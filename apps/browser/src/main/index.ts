@@ -11,6 +11,7 @@ import {
   NavAction,
   NavigateRequest,
   PermissionAnswer,
+  QuestionAnswer,
   SiteAction,
   SuggestRequest,
   TabAction,
@@ -32,6 +33,7 @@ import { z } from 'zod'
 import { DownloadManager } from './downloads/download-manager'
 import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
+import type { AskUser } from './external'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { type Launch, parseLaunch } from './launch'
 import { clearLeftover } from './leftover'
@@ -41,6 +43,7 @@ import { BlockStats } from './net/block-stats'
 import { DangerList } from './net/danger-list'
 import { EngineUpdates } from './net/engine-update'
 import { attachPermissions, PermissionStore } from './net/permissions'
+import { attachScreenShare } from './net/screen-share'
 import { SiteGuard } from './net/site-guard'
 import { openProfile, type Profile } from './profile'
 import { openDb, shred } from './profile/db'
@@ -97,6 +100,11 @@ interface Filters {
   guard: SiteGuard
 }
 
+/** This page may use the camera, microphone or screen from now on. */
+function capturing(wc: WebContents): void {
+  for (const w of windows) w.tabs.capturing(wc)
+}
+
 /** Everything a session needs before tabs may use it, private ones included. */
 function setUpSession(ses: Session, sessionProfile: Profile): Filters {
   // The user agent stays Electron's own, which names boogle and Electron. Don't disguise it as stock
@@ -112,10 +120,10 @@ function setUpSession(ses: Session, sessionProfile: Profile): Filters {
       }
       return Promise.resolve(false)
     },
-    (wc) => {
-      for (const w of windows) w.tabs.capturing(wc)
-    },
+    capturing,
+    (wc, url) => void windowOf(wc)?.tabs.openExternal(wc, url),
   )
+  attachScreenShare(ses, (wc) => windowOf(wc)?.win, capturing)
   handleInternalScheme(
     ses,
     sessionProfile,
@@ -207,23 +215,28 @@ function openWindow(
   return w
 }
 
+/** For questions that aren't about one window: in the one used last. */
+const askUser: AskUser = async (question) => {
+  const w = lastFocused ?? [...windows].at(-1)
+  if (w?.win.isMinimized()) w.win.restore()
+  w?.win.focus()
+  return w?.ask(question) ?? 0
+}
+
 let burning = false
 
 async function burn(): Promise<void> {
   if (burning) return
   burning = true
   try {
-    const { response } = await dialog.showMessageBox({
-      type: 'warning',
-      title: 'Boogle Woogle',
-      message: 'Burn everything?',
+    const answer = await askUser({
+      icon: 'fire',
+      title: 'Burn everything?',
       detail:
         'This closes all tabs and windows, also private ones, and erases your history, cookies, cache, site permissions and list of downloads. You will be signed out everywhere. It can’t be undone.\n\nBookmarks, settings, extensions, zoom and CSS per site, and the files you downloaded stay.',
-      buttons: ['Cancel', 'Burn'],
-      defaultId: 0,
-      cancelId: 0,
+      buttons: [{ label: 'Cancel' }, { label: 'Burn', look: 'danger' }],
     })
-    if (response !== 1) return
+    if (answer !== 1) return
     const old = [...windows]
     // First, because boogle quits when no window is left.
     openWindow()
@@ -394,6 +407,7 @@ handle(Channel.bookmarkAction, BookmarkAction, (w, a) => w.bookmarkAction(a))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
 handle(Channel.extensionClick, ExtensionClick, (w, c) => w.clickExtension(c))
 handle(Channel.storeAdd, z.undefined(), (w) => w.addStoreExtension())
+handle(Channel.questionAnswer, QuestionAnswer, (w, a) => w.answerQuestion(a.id, a.button))
 handle(Channel.siteAction, SiteAction, (w, a) => void w.siteAction(a))
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.menuCommand, MenuCommand, (w, c) => w.runCommand(MENU[c]))
@@ -466,7 +480,7 @@ app.whenReady().then(async () => {
   nativeTheme.on('updated', () => theme.refresh())
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
-  })
+  }, askUser)
   engine = new EngineUpdates(
     process.versions.electron,
     (url) => net.fetch(url, { credentials: 'omit' }),

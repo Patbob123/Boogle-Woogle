@@ -1424,16 +1424,11 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
     await expect(tab).toContainText('plain page')
 
     // A script is saved like any file, but opening it takes a yes.
-    await app.evaluate(({ dialog, shell }) => {
-      const g = globalThis as unknown as { log: string[]; answer: number }
+    await app.evaluate(({ shell }) => {
+      const g = globalThis as unknown as { log: string[] }
       g.log = []
-      g.answer = 0
-      dialog.showMessageBox = (async (o: { detail: string }) => {
-        g.log.push(o.detail)
-        return { response: g.answer, checkboxChecked: false }
-      }) as unknown as typeof dialog.showMessageBox
       shell.openPath = async (path) => {
-        g.log.push(`opened ${path}`)
+        g.log.push(path)
         return ''
       }
     })
@@ -1452,16 +1447,14 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
     await page.getByText('get').click()
     await expect.poll(() => existsSync(join(home, 'setup.sh'))).toBe(true)
     await openIt()
-    await expect.poll(async () => (await log()).length).toBe(1)
-    expect((await log())[0]).toContain(
+    await expect(question(ui, 'Open setup.sh?')).toContainText(
       'It came from www.bad.example. The connection was not encrypted',
     )
-    await app.evaluate(() => {
-      const g = globalThis as unknown as { answer: number }
-      g.answer = 1
-    })
+    await reply(ui, 'Open setup.sh?', 'Cancel')
+    expect(await log()).toEqual([])
     await openIt()
-    await expect.poll(async () => (await log()).at(-1)).toBe(`opened ${join(home, 'setup.sh')}`)
+    await reply(ui, 'Open setup.sh?', 'Open anyway')
+    await expect.poll(log).toEqual([join(home, 'setup.sh')])
 
     // The settings page says how things stand, and the warning can be turned off.
     await go(ui, 'boogle://settings/privacy')
@@ -2236,13 +2229,6 @@ test('burning closes every tab and erases where you have been, but not bookmarks
     }
     const cookies = () =>
       app.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({})).length)
-    const answer = (response: number) =>
-      app.evaluate(({ dialog }, r) => {
-        dialog.showMessageBox = async () => {
-          Object.assign(globalThis, { asked: true })
-          return { response: r, checkboxChecked: false }
-        }
-      }, response)
     const burn = () =>
       app.evaluate(({ webContents }) => {
         const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
@@ -2256,18 +2242,21 @@ test('burning closes every tab and erases where you have been, but not bookmarks
     db.exec("INSERT INTO bookmarks (title, url) VALUES ('keep', 'https://keep.test/')")
     db.close()
 
-    // Cancelling changes nothing.
-    await answer(0)
+    // Cancelling changes nothing, and neither does Escape.
     await burn()
-    await expect
-      .poll(() => app.evaluate(() => (globalThis as { asked?: boolean }).asked))
-      .toBe(true)
     await ui.waitForTimeout(500)
+    await shoot(ui, 'question-burn')
+    await reply(ui, 'Burn everything?', 'Cancel')
+    await burn()
+    await expect(question(ui, 'Burn everything?')).toBeVisible()
+    await ui.keyboard.press('Escape')
+    await expect(question(ui, 'Burn everything?')).toHaveCount(0)
+    await ui.waitForTimeout(300)
     expect(await cookies()).toBe(1)
     await expect(ui.getByRole('tab')).toHaveCount(1)
 
-    await answer(1)
     await burn()
+    await question(ui, 'Burn everything?').getByRole('button', { name: 'Burn' }).click()
     await expect.poll(cookies).toBe(0)
     await expect.poll(() => count('visits')).toBe(0)
     expect(count('bookmarks')).toBe(1)
@@ -2290,6 +2279,330 @@ test('burning closes every tab and erases where you have been, but not bookmarks
   } finally {
     await quit(app)
     server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+/** Boogle's own dialog. */
+const question = (ui: Page, title: string | RegExp) => ui.getByRole('alertdialog', { name: title })
+async function reply(ui: Page, title: string | RegExp, button: string): Promise<void> {
+  await question(ui, title).getByRole('button', { name: button, exact: true }).click()
+  await expect(question(ui, title)).toHaveCount(0)
+}
+
+/** A server for one test, with a page per path. */
+async function serve(paths: Record<string, string>): Promise<{ url: string; close(): void }> {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(paths[req.url ?? ''] ?? `<title>page ${req.url}</title>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  return { url, close: () => server.close() }
+}
+
+test('a page can sign in through a popup, which closes itself', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await serve({
+    '/': `<title>shop</title><button onclick="window.open('/login', 'login', 'width=400,height=500')">popup</button>
+      <button onclick="w = window.open('', 'blank', 'width=400,height=500'); w.location = '/login'">empty first</button>
+      <a target="_blank" rel="noopener" href="/linked">link</a>
+      <script>onmessage = (e) => { document.title = e.data }</script>`,
+    '/login': `<title>login</title><button onclick="opener.postMessage('signed in', '*'); window.close()">ok</button>`,
+  })
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    await go(ui, site.url)
+    const page = await pageAt(app, site.url)
+    for (const way of ['popup', 'empty first']) {
+      await page.evaluate(() => {
+        document.title = 'shop'
+      })
+      await page.getByRole('button', { name: way }).click()
+      await expect(tabs).toHaveCount(2)
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+      const login = await pageAt(app, `${site.url}login`)
+      await expect(ui.locator('.display')).toContainText('/login')
+      // As locked down as any other tab.
+      const prefs = await app.evaluate(({ webContents }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('/login'))
+        const p = (
+          wc as unknown as { getLastWebPreferences(): Electron.WebPreferences }
+        ).getLastWebPreferences()
+        return [p.sandbox, p.contextIsolation, p.nodeIntegration, p.preload ?? null]
+      })
+      expect(prefs).toEqual([true, true, false, null])
+      // An unrelated tab next to it must not be where closing leads.
+      await login.getByRole('button', { name: 'ok' }).click()
+      await expect(tabs).toHaveCount(1)
+      await expect(tabs.first()).toContainText('signed in')
+      await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+    }
+    await page.getByRole('link').click()
+    await expect(tabs.nth(1)).toContainText('page /linked')
+    await tabs.nth(0).click()
+    await page.getByRole('link').click({ modifiers: ['Control'] })
+    await expect(tabs).toHaveCount(3)
+    await expect(tabs.nth(1)).toContainText('page /linked')
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('leaving a page with unsaved changes asks first, and then goes where it was going', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const posts: string[] = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (d) => {
+      body += d
+    })
+    req.on('end', () => {
+      if (req.method === 'POST') posts.push(`${req.url} ${body}`)
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end(
+        req.url?.startsWith('/edit')
+          ? `<title>editor</title><form method="post" action="/saved"><input name="text"><button>send</button></form>
+             <a href="/next?a=1">next</a><script>onbeforeunload = (e) => e.preventDefault()</script>`
+          : `<title>page ${req.url}</title>`,
+      )
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const ASK = 'Leave this page?'
+    const page = await (async () => {
+      await go(ui, `${url}start`)
+      await expect(tabs.first()).toContainText('page /start')
+      return pageAt(app, url)
+    })()
+    const input = page.locator('input')
+    /** Open the editor and change something. */
+    const edit = async () => {
+      await go(ui, `${url}edit`)
+      await expect(tabs.first()).toContainText('editor')
+      await input.click()
+      await page.keyboard.type('words')
+      await expect(input).toHaveValue('words')
+    }
+    /** Not through Playwright, which waits for a navigation that was called off. */
+    const js = (code: string) =>
+      app.evaluate(
+        ({ webContents }, [u, c]) =>
+          webContents
+            .getAllWebContents()
+            .find((w) => w.getURL().startsWith(u as string))
+            ?.executeJavaScript(c as string),
+        [url, code],
+      )
+    const click = (selector: string) =>
+      js(`setTimeout(() => document.querySelector('${selector}').click()); 0`)
+    const value = () => js(`document.querySelector('input')?.value`)
+    const title = (text: string) => expect(tabs.first()).toContainText(text)
+
+    await edit()
+    await click('a')
+    await expect(question(ui, ASK)).toBeVisible()
+    await ui.waitForTimeout(500)
+    await shoot(ui, 'question-leave')
+    await reply(ui, ASK, 'Stay')
+    await ui.waitForTimeout(300)
+    expect(await value()).toBe('words')
+    // A link, a form with what was typed, reload, back and the address bar.
+    await click('a')
+    await reply(ui, ASK, 'Leave')
+    await title('page /next?a=1')
+
+    await edit()
+    await click('form button')
+    await reply(ui, ASK, 'Leave')
+    await title('page /saved')
+    expect(posts).toEqual(['/saved text=words'])
+
+    await edit()
+    await ui.getByLabel('Reload').click()
+    await reply(ui, ASK, 'Leave')
+    await expect.poll(value).toBe('')
+
+    await go(ui, `${url}start`)
+    await title('page /start')
+    await edit()
+    await ui.getByLabel('Back', { exact: true }).click()
+    await reply(ui, ASK, 'Leave')
+    await title('page /start')
+
+    await edit()
+    await go(ui, `${url}typed`)
+    await reply(ui, ASK, 'Leave')
+    await title('page /typed')
+
+    // Closing the tab asks as well, also when it isn't the one on screen.
+    await edit()
+    await ui.getByLabel('New tab').click()
+    await expect(tabs).toHaveCount(2)
+    await tabs.first().click({ button: 'middle' })
+    await expect(question(ui, ASK)).toBeVisible()
+    // Longer than a page that hangs would get.
+    await page.waitForTimeout(1800)
+    await reply(ui, ASK, 'Stay')
+    await expect(tabs).toHaveCount(2)
+    expect(await value()).toBe('words')
+    await tabs.first().click({ button: 'middle' })
+    await reply(ui, ASK, 'Leave')
+    await expect(tabs).toHaveCount(1)
+
+    // Without having used the page there is nothing to lose.
+    await go(ui, `${url}edit`)
+    await title('editor')
+    await ui.getByLabel('New tab').click()
+    await tabs.first().click({ button: 'middle' })
+    await expect(tabs).toHaveCount(1)
+    await expect(question(ui, ASK)).toHaveCount(0)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('links for other programs open after a question', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await serve({
+    '/': `<title>links</title><a id="zoom" href="zoommtg://join/2">call</a><a id="file" href="file:///etc/passwd">file</a>
+      <a id="mail" href="mailto:a@b.test?subject=hi%20there">write</a>
+      <button onclick="document.querySelector('iframe').src = 'zoommtg://join/1'">frame</button><iframe></iframe>`,
+  })
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    await go(ui, site.url)
+    const page = await pageAt(app, site.url)
+    const programs = (mail: string) =>
+      app.evaluate(({ app, shell }, name) => {
+        const g = globalThis as unknown as { opened: string[] }
+        g.opened = []
+        app.getApplicationNameForProtocol = (url) =>
+          url.startsWith('mailto:') ? name : 'some-program.desktop'
+        shell.openExternal = async (url: string) => {
+          g.opened.push(url)
+        }
+      }, mail)
+    const opened = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened)
+    /** From a script, which isn't the user using the page. */
+    const click = (selector: string) =>
+      page.evaluate(
+        (s) => setTimeout(() => document.querySelector<HTMLElement>(s)?.click()),
+        selector,
+      )
+    const touch = () => page.mouse.click(5, 250)
+    const OPEN = 'Open some-program?'
+    await programs('org.mozilla.firefox.desktop')
+    await click('#zoom')
+    await reply(ui, OPEN, 'Cancel')
+    await click('#zoom')
+    await page.waitForTimeout(400)
+    await expect(question(ui, OPEN), 'does not nag after a no').toHaveCount(0)
+
+    await touch()
+    await click('#zoom')
+    await reply(ui, OPEN, 'Open')
+    await expect.poll(opened).toEqual(['zoommtg://join/2'])
+    await click('button')
+    await reply(ui, OPEN, 'Open')
+    await expect.poll(opened).toEqual(['zoommtg://join/2', 'zoommtg://join/1'])
+    await click('#file')
+    await page.waitForTimeout(400)
+    await expect(ui.getByRole('alertdialog')).toHaveCount(0)
+    expect(page.url()).toBe(site.url)
+
+    // Mail: a browser is no mail program, so only the sites are on offer. The choice is remembered.
+    const MAIL = 'Where do you write email?'
+    await app.evaluate(({ session }) => {
+      session.defaultSession.protocol.handle(
+        'https',
+        () => new Response('<title>mail site</title>'),
+      )
+    })
+    await click('#mail')
+    await expect(question(ui, MAIL).getByRole('button')).toHaveText([
+      'Cancel',
+      'Gmail',
+      'Outlook',
+      'Yahoo Mail',
+      'Proton Mail',
+    ])
+    await ui.waitForTimeout(500)
+    await shoot(ui, 'question-mail')
+    await reply(ui, MAIL, 'Gmail')
+    await expect(tabs).toHaveCount(2)
+    const compose = 'mail.google.com/mail/?view=cm&fs=1&tf=cm&to=a%40b.test&subject'
+    const address = () => app.windows().map((w) => w.url())
+    await expect.poll(address).toContain(`https://${compose.replace('subject', 'su')}=hi%20there`)
+    await tabs.nth(1).click({ button: 'middle' })
+    await expect(tabs).toHaveCount(1)
+    await touch()
+    await click('#mail')
+    await expect(tabs).toHaveCount(2)
+    await expect(question(ui, MAIL)).toHaveCount(0)
+
+    // Changed in the settings to the program for mail, now that there is one.
+    await go(ui, 'boogle://settings/search')
+    const settings = await pageAt(app, 'boogle://settings')
+    await settings.locator('#mailApp select').selectOption('program')
+    await programs('org.mozilla.Thunderbird.desktop')
+    await tabs.first().click()
+    await touch()
+    await click('#mail')
+    await reply(ui, 'Open org.mozilla.Thunderbird?', 'Open')
+    await expect.poll(opened).toEqual(['mailto:a@b.test?subject=hi%20there'])
+  } finally {
+    await quit(app)
+    site.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a page can share what the user picks, and nothing if they cancel', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const site = await serve({
+    '/': `<title>call</title><button onclick="navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+      .then((s) => { document.title = 'sharing ' + s.getVideoTracks()[0].readyState }, (e) => { document.title = e.name })">share</button>`,
+  })
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    // getDisplayMedia needs a secure address, which localhost counts as.
+    const url = site.url.replace('127.0.0.1', 'localhost')
+    await go(ui, url)
+    const page = await pageAt(app, url)
+    /** In place of the desktop's own picker. */
+    const pick = (something: boolean) =>
+      app.evaluate(({ desktopCapturer, webContents }, yes) => {
+        process.env.XDG_SESSION_TYPE = 'wayland'
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('localhost'))
+        desktopCapturer.getSources = async () =>
+          // A tab: tests have no screen to share.
+          yes && wc ? [wc.mainFrame as unknown as Electron.DesktopCapturerSource] : []
+      }, something)
+    await pick(false)
+    await page.getByRole('button').click()
+    await expect.poll(() => page.title()).toMatch(/Error$/)
+    await pick(true)
+    await page.getByRole('button').click()
+    await expect.poll(() => page.title()).toBe('sharing live')
+  } finally {
+    await quit(app)
+    site.close()
     rmSync(home, { recursive: true, force: true })
   }
 })

@@ -31,12 +31,30 @@ export const Channel = {
   extensionButtons: 'extensions:buttons',
   extensionClick: 'extensions:click',
   storeAdd: 'extensions:store-add',
+  question: 'ui:question',
+  questionAnswer: 'ui:question-answer',
 } as const
 
 export const NavigateRequest = z.object({
   url: z.string().min(1).max(8192),
 })
 export type NavigateRequest = z.infer<typeof NavigateRequest>
+
+/** Something the user has to decide before anything else in the window. */
+export const Question = z.object({
+  id: z.number().int(),
+  icon: z.enum(['leave', 'external', 'mail', 'fire', 'download']),
+  title: z.string(),
+  detail: z.string(),
+  /** The first one changes nothing, and is what Escape means. */
+  buttons: z
+    .array(z.object({ label: z.string(), look: z.enum(['main', 'danger']).optional() }))
+    .min(1),
+})
+export type Question = z.infer<typeof Question>
+
+export const QuestionAnswer = z.object({ id: z.number().int(), button: z.number().int().min(0) })
+export type QuestionAnswer = z.infer<typeof QuestionAnswer>
 
 export const WindowControl = z.enum(['minimize', 'maximize', 'close'])
 export type WindowControl = z.infer<typeof WindowControl>
@@ -430,6 +448,8 @@ export interface BoogleApi {
   onBookmarkEdit(cb: (edit: BookmarkEdit) => void): () => void
   onExtensionButtons(cb: (buttons: ExtensionButton[]) => void): () => void
   clickExtension(click: ExtensionClick): void
+  onQuestion(cb: (question: Question | null) => void): () => void
+  answerQuestion(answer: QuestionAnswer): void
   /** Install the extension whose Web Store page is open. */
   addStoreExtension(): void
   downloadAction(action: DownloadAction): void

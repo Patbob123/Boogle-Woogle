@@ -3,6 +3,7 @@ import {
   GroupColour,
   type HistoryDirection,
   type HistoryEntry,
+  type MailApp,
   type NavAction,
   type Split,
   type TabGroup,
@@ -20,7 +21,9 @@ import { splitCards } from '../../split'
 import { showContextMenu } from '../context-menu'
 import { errorPageUrl, failedUrlOf, isCertError, isErrorPage, parseErrorUrl } from '../error-page'
 import type { ExtensionHost } from '../extensions/host'
+import { type AskUser, isExternal, launch, openExternal, programFor } from '../external'
 import type { Bounds } from '../layout'
+import { composeUrl, isMailProgram, isWebmail, WEBMAIL, type Webmail } from '../mail'
 import type { PageBlocker } from '../net/adblock'
 import { originOf } from '../net/permissions'
 import type { SiteGuard } from '../net/site-guard'
@@ -28,6 +31,7 @@ import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
 import type { SavedWindow } from '../profile/session'
+import type { SettingsStore } from '../profile/settings'
 import { type SiteCssStore, siteHost } from '../profile/site-css'
 import { type ArticleStore, looksReadable, readArticle } from '../reader/reader'
 import {
@@ -40,6 +44,7 @@ import {
   readerSource,
 } from '../url'
 import { arrange, nextColour } from './groups'
+import { navigateAgain, noteNavigations } from './leave'
 import type { Command } from './shortcuts'
 import { shortcutFor } from './shortcuts'
 import { hasUnsavedInput, maySleep } from './sleep'
@@ -86,14 +91,33 @@ class Tab {
   shownAt = Date.now()
   /** Being asked whether it may sleep. */
   asking = false
+  /** The user clicked or typed in the page. */
+  used = false
+  /** Set while its page is asked whether it can close. */
+  leaving: NodeJS.Timeout | null = null
+  leavingUrl = ''
+  askingToLeave = false
+  /** The user said the page can go. */
+  mayLeave = false
+  /** What boogle last did to go to another page, and when. Pages note their own (leave.ts). */
+  again: (() => void) | null = null
+  askedAt = 0
+  /** Whether the page may ask to open a link in another program. */
+  external: 'may ask' | 'asking' | 'refused' = 'may ask'
+  /** The tab whose page opened this one: where closing it leads back to. */
+  opener: number | null = null
   /** The address last asked for, which stands in until the first navigation commits. */
   requested = ''
 
   constructor(
     readonly id: number,
     private readonly partition: string | undefined,
+    /** A page that another one opened, and that the two can still reach each other through. */
+    guest?: WebContents,
   ) {
-    this.view = this.newView()
+    // It has the web preferences of the page that opened it, which are those below.
+    this.view = guest ? new WebContentsView({ webContents: guest }) : this.newView()
+    this.view.setBackgroundColor(guest ? CANVAS : CLEAR)
   }
 
   private newView(): WebContentsView {
@@ -143,6 +167,12 @@ class Tab {
     return this.view.webContents
   }
 
+  /** Its page no longer exists. While one closes, events of other pages still come in before the tab goes. */
+  get gone(): boolean {
+    const wc: WebContents | undefined = this.view.webContents
+    return !wc || wc.isDestroyed()
+  }
+
   /** The address to show: the page behind an error page, nothing for the new tab page. */
   get displayUrl(): string {
     const url = this.pending ?? (this.wc.getURL() || this.requested)
@@ -184,6 +214,9 @@ export interface TabManagerOptions {
   partition?: string
   zoom: ZoomStore
   siteCss: SiteCssStore
+  settings: SettingsStore
+  /** Ask the user something in this window. */
+  ask: AskUser
   /** Where visits are recorded; null to record nothing. */
   history: HistoryStore | null
   favicons: FaviconStore
@@ -232,7 +265,11 @@ export class TabManager {
   constructor(private readonly o: TabManagerOptions) {}
 
   get active(): Tab | undefined {
-    return this.tabs.find((t) => t.id === this.activeId)
+    return this.living.find((t) => t.id === this.activeId)
+  }
+
+  private get living(): Tab[] {
+    return this.tabs.filter((t) => !t.gone)
   }
 
   /** The tabs on screen, the active one first. */
@@ -252,7 +289,7 @@ export class TabManager {
   state(): TabsState {
     const nav = this.active?.wc.navigationHistory
     return {
-      tabs: this.tabs.map((t) =>
+      tabs: this.living.map((t) =>
         t.info(
           this.o.blocker.isLetThrough(readerSource(t.displayUrl) ?? t.displayUrl),
           this.partnerOf(t.id),
@@ -290,10 +327,11 @@ export class TabManager {
   }
 
   snapshot(): SavedWindow | null {
-    if (!this.tabs.length) return null
-    const place = (id: number) => this.tabs.findIndex((t) => t.id === id)
+    const tabs = this.living
+    if (!tabs.length) return null
+    const place = (id: number) => tabs.findIndex((t) => t.id === id)
     return {
-      tabs: this.tabs.map((t) => {
+      tabs: tabs.map((t) => {
         const url = t.displayUrl
         return {
           url: isTabUrl(url) ? url : NEWTAB_URL,
@@ -304,7 +342,7 @@ export class TabManager {
       }),
       active: Math.max(
         0,
-        this.tabs.findIndex((t) => t.id === this.activeId),
+        tabs.findIndex((t) => t.id === this.activeId),
       ),
       groups: this.groups,
       splits: this.splits.map((s) => ({ ...s, left: place(s.left), right: place(s.right) })),
@@ -338,16 +376,25 @@ export class TabManager {
 
   create(
     url?: string,
-    opts: { activate?: boolean; index?: number; group?: number | null } = {},
+    opts: {
+      activate?: boolean
+      index?: number
+      group?: number | null
+      opener?: number
+      guest?: WebContents
+    } = {},
   ): Tab {
-    const tab = new Tab(this.nextId++, this.o.partition)
+    const tab = new Tab(this.nextId++, this.o.partition, opts.guest)
+    tab.opener = opts.opener ?? null
     this.wire(tab)
     const at = opts.index ?? this.tabs.length
     tab.group = opts.group ?? null
     this.tabs.splice(Math.min(at, this.tabs.length), 0, tab)
     this.arrange()
     const target = url ?? NEWTAB_URL
-    if (isTabUrl(target) || isExtensionPage(target)) {
+    // A page opened by another is loaded by Chromium.
+    if (opts.guest) tab.requested = url ?? ''
+    else if (isTabUrl(target) || isExtensionPage(target)) {
       tab.requested = target
       void tab.wc.loadURL(target)
     }
@@ -357,7 +404,7 @@ export class TabManager {
   }
 
   activate(id: number): void {
-    const next = this.tabs.find((t) => t.id === id)
+    const next = this.living.find((t) => t.id === id)
     if (!next || next.id === this.activeId) return
     this.setActive(next)
     this.show()
@@ -518,7 +565,7 @@ export class TabManager {
 
   /** Put the tabs to sleep that haven't been looked at for a while and aren't doing anything. */
   sleepIdle(): void {
-    for (const tab of this.tabs) void this.sleepIfIdle(tab)
+    for (const tab of this.living) void this.sleepIfIdle(tab)
   }
 
   private isIdle(tab: Tab): boolean {
@@ -546,7 +593,7 @@ export class TabManager {
     const unsaved = await hasUnsavedInput(tab.wc)
     tab.asking = false
     // Asking took a moment: the tab may be closed, or in use again.
-    if (unsaved || !this.tabs.includes(tab) || !this.isIdle(tab)) return
+    if (unsaved || !this.living.includes(tab) || !this.isIdle(tab)) return
     this.o.onTabReset(tab.id)
     tab.sleep()
     this.wire(tab)
@@ -558,36 +605,146 @@ export class TabManager {
     if (tab) tab.capturing = true
   }
 
+  /** Close a tab, after asking if its page says there is something to lose. */
   close(id: number): void {
-    const i = this.tabs.findIndex((t) => t.id === id)
-    const tab = this.tabs[i]
-    if (!tab) return
-    const url = tab.displayUrl
+    const tab = this.byId(id)
+    if (!tab || tab.leaving) return
+    // Chromium lets a page object only after the user did something in it, so the rest can go at once.
+    if (!tab.used || tab.pending || tab.gone) {
+      this.remove(tab)
+      return
+    }
+    tab.leavingUrl = tab.displayUrl
+    // A page that hangs doesn't get to keep its tab.
+    tab.leaving = setTimeout(() => this.remove(tab), 1500)
+    tab.wc.close({ waitForBeforeUnload: true })
+  }
+
+  /** The page has something to lose, and stays until the user says otherwise. */
+  private async askToLeave(tab: Tab): Promise<void> {
+    if (tab.askingToLeave) return
+    tab.askingToLeave = true
+    const closing = tab.leaving !== null
+    if (tab.leaving) clearTimeout(tab.leaving)
+    const again = Date.now() - tab.askedAt < 3000 ? tab.again : null
+    this.activate(tab.id)
+    const answer = await this.o.ask({
+      icon: 'leave',
+      title: 'Leave this page?',
+      detail: 'What you changed here may not be saved.',
+      buttons: [{ label: 'Stay' }, { label: 'Leave', look: 'main' }],
+    })
+    tab.askingToLeave = false
+    tab.leaving = null
+    if (answer !== 1 || tab.gone || !this.tabs.includes(tab)) {
+      tab.leavingUrl = ''
+      return
+    }
+    if (closing) return this.remove(tab)
+    // Should it not get away by itself, then the next try within this time will do.
+    tab.mayLeave = true
+    setTimeout(() => {
+      tab.mayLeave = false
+    }, 5000)
+    if (again) again()
+    else await navigateAgain(tab.wc)
+  }
+
+  /** Does something that goes to another page, and remembers it for in case the page objects. */
+  private go(tab: Tab, run: () => void): void {
+    tab.again = run
+    tab.askedAt = Date.now()
+    run()
+  }
+
+  private remove(tab: Tab): void {
+    const i = this.tabs.indexOf(tab)
+    if (i < 0 || this.o.win.isDestroyed()) return
+    if (tab.leaving) clearTimeout(tab.leaving)
+    // A page that closed itself is already gone, and has no address any more.
+    const alive = !tab.gone
+    const url = tab.leavingUrl || (alive ? tab.displayUrl : '')
     if (url && isLoadable(url)) {
       this.closed.push(url)
       if (this.closed.length > MAX_CLOSED) this.closed.shift()
     }
+    const { id } = tab
     const partner = this.partnerOf(id)
     this.splits = this.splits.filter((s) => s.left !== id && s.right !== id)
     this.tabs.splice(i, 1)
-    this.arrange()
-    this.o.onTabReset(id)
     if (this.activeId === id) {
       this.activeId = null
-      const next = this.byId(partner) ?? this.tabs[Math.min(i, this.tabs.length - 1)]
+      const next =
+        this.byId(partner) ?? this.byId(tab.opener) ?? this.tabs[Math.min(i, this.tabs.length - 1)]
       if (next) this.activate(next.id)
       else this.show()
     } else if (this.shown.includes(tab)) this.show()
-    if (!tab.wc.isDestroyed()) tab.wc.close()
+    this.arrange()
+    this.o.onTabReset(id)
+    if (alive) tab.wc.close()
     if (this.tabs.length === 0) this.o.win.close()
     else this.notify()
+  }
+
+  /** A page wants to open a link in another program. */
+  async openExternal(wc: WebContents, url: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.wc === wc)
+    // Only what the user is looking at may ask, and after a no only once they use the page again.
+    if (tab?.external !== 'may ask' || !this.shown.includes(tab) || !isExternal(url)) return
+    tab.external = 'asking'
+    const from = URL.parse(wc.getURL())?.host || 'This page'
+    const opened = url.toLowerCase().startsWith('mailto:')
+      ? await this.writeMail(tab, from, url)
+      : await openExternal(this.o.ask, from, url)
+    tab.external = opened ? 'may ask' : 'refused'
+  }
+
+  /** Opens a mailto: link where the user has their mail. Returns whether the page may do so again. */
+  private async writeMail(tab: Tab, from: string, url: string): Promise<boolean> {
+    const hasProgram = isMailProgram(programFor(url))
+    const { mailApp } = this.o.settings.get()
+    let choice = mailApp
+    if (choice === 'program' && hasProgram) return openExternal(this.o.ask, from, url)
+    if (!isWebmail(choice)) {
+      const options: MailApp[] = [...(Object.keys(WEBMAIL) as Webmail[])]
+      if (hasProgram) options.push('program')
+      const answer = await this.o.ask({
+        icon: 'mail',
+        title: 'Where do you write email?',
+        detail: `${from} wants to start a message to ${url.slice(7).split('?')[0] || 'someone'}. Boogle remembers your choice; you can change it in Settings.`,
+        buttons: [
+          { label: 'Cancel' },
+          ...options.map((o) => ({
+            label: isWebmail(o) ? WEBMAIL[o] : 'Mail program on this computer',
+          })),
+        ],
+      })
+      const chosen = options[answer - 1]
+      if (!chosen) return false
+      this.o.settings.update({ mailApp: chosen })
+      choice = chosen
+    }
+    if (isWebmail(choice))
+      this.create(composeUrl(choice, url), {
+        index: this.indexAfter(tab),
+        group: tab.group,
+        opener: tab.id,
+      })
+    else await launch(url)
+    // No question comes before the next one, so the page has to be used first.
+    return false
   }
 
   /** Window is going away: release every page. */
   destroyAll(): void {
     if (this.countTimer) clearTimeout(this.countTimer)
-    for (const t of this.tabs) if (!t.wc.isDestroyed()) t.wc.close()
+    const { tabs } = this
+    // First, or each page that goes would be handled as a tab that closes.
     this.tabs = []
+    for (const t of tabs) {
+      if (t.leaving) clearTimeout(t.leaving)
+      if (!t.gone) t.wc.close()
+    }
     this.shown = []
     this.activeId = null
   }
@@ -651,7 +808,7 @@ export class TabManager {
   navigate(url: string): void {
     const tab = this.active
     if (!tab || !isTabUrl(url)) return
-    void tab.wc.loadURL(url)
+    this.go(tab, () => void tab.wc.loadURL(url).catch(() => {}))
     if (!isNewTab(url)) tab.wc.focus()
   }
 
@@ -661,18 +818,18 @@ export class TabManager {
     const wc = tab.wc
     switch (action) {
       case 'back':
-        if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack()
+        if (wc.navigationHistory.canGoBack()) this.go(tab, () => wc.navigationHistory.goBack())
         break
       case 'forward':
-        if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward()
+        if (wc.navigationHistory.canGoForward())
+          this.go(tab, () => wc.navigationHistory.goForward())
         break
       case 'reload':
       case 'hardReload': {
         // On an error page, "reload" retries the page that failed.
         const failed = failedUrlOf(wc.getURL())
         if (failed) this.navigate(failed)
-        else if (action === 'reload') wc.reload()
-        else wc.reloadIgnoringCache()
+        else this.go(tab, () => (action === 'reload' ? wc.reload() : wc.reloadIgnoringCache()))
         break
       }
       case 'stop':
@@ -746,8 +903,9 @@ export class TabManager {
   }
 
   goToHistory(index: number): void {
-    const nav = this.active?.wc.navigationHistory
-    if (nav && index >= 0 && index < nav.length()) nav.goToIndex(index)
+    const tab = this.active
+    const nav = tab?.wc.navigationHistory
+    if (tab && nav && index >= 0 && index < nav.length()) this.go(tab, () => nav.goToIndex(index))
   }
 
   // --- find in page ---
@@ -785,7 +943,7 @@ export class TabManager {
 
   /** Recolour the internal pages that are open. */
   restyle(css: string): void {
-    for (const { wc } of this.tabs)
+    for (const { wc } of this.living)
       if (wc.getURL().startsWith('boogle://')) void wc.insertCSS(css).catch(() => {})
   }
 
@@ -803,7 +961,7 @@ export class TabManager {
 
   /** The CSS of a site was changed. */
   restyleSite(url: string): void {
-    for (const tab of this.tabs)
+    for (const tab of this.living)
       if (!tab.pending && siteHost(tab.wc.getURL()) === siteHost(url)) void this.styleSite(tab)
   }
 
@@ -848,12 +1006,25 @@ export class TabManager {
     this.o.extensions?.addTab(wc, this.o.win)
     const changed = () => this.notify()
     // Using the other page of a split makes it the active one.
-    const used = () => {
+    const show = () => {
       if (tab.wc === wc && tab.id !== this.activeId && this.shown.includes(tab)) this.setActive(tab)
     }
-    wc.on('focus', used)
+    wc.on('focus', show)
     wc.on('input-event', (_e, input) => {
-      if (input.type === 'mouseDown') used()
+      if (input.type === 'mouseDown') show()
+      if (/^(mouseDown|rawKeyDown|keyDown|char|touchStart|gestureTap)$/.test(input.type)) {
+        tab.used = true
+        if (tab.external === 'refused') tab.external = 'may ask'
+      }
+    })
+    wc.on('will-prevent-unload', (e) => {
+      if (tab.mayLeave) e.preventDefault()
+      else void this.askToLeave(tab)
+    })
+    // window.close(), or the end of close().
+    wc.on('destroyed', () => {
+      const now: WebContents | undefined = tab.view.webContents
+      if (!now || now === wc) this.remove(tab)
     })
     const fill = (on: boolean) => () => {
       tab.filling = on
@@ -874,6 +1045,10 @@ export class TabManager {
       if (isLoadable(url) && status < 400 && !tab.waking) this.o.history?.add(url)
       tab.waking = false
       tab.capturing = false
+      tab.used = false
+      tab.mayLeave = false
+      tab.again = null
+      if (tab.external === 'refused') tab.external = 'may ask'
       tab.playing = false
       tab.iconRun++
       // The site's icon from last time, until the page says what it is now.
@@ -892,6 +1067,7 @@ export class TabManager {
       changed()
     })
     wc.on('dom-ready', () => {
+      if (isLoadable(wc.getURL())) void noteNavigations(wc)
       this.applyRememberedZoom(tab)
       void this.o.blocker.pageParsed(wc)
       void this.checkReadable(tab)
@@ -929,9 +1105,12 @@ export class TabManager {
       if (isExtensionPage(url) && isExtensionPage(wc.getURL()) && sameOrigin(url, wc.getURL()))
         return
       e.preventDefault()
+      void this.openExternal(wc, url)
     })
     wc.on('will-redirect', (e, url) => {
-      if (!isLoadable(url) && !isInternalPage(wc.getURL())) e.preventDefault()
+      if (isLoadable(url) || isInternalPage(wc.getURL())) return
+      e.preventDefault()
+      void this.openExternal(wc, url)
     })
     wc.on('found-in-page', (_e, r) => {
       if (r.finalUpdate && tab.id === this.activeId) {
@@ -959,16 +1138,28 @@ export class TabManager {
         errorPageUrl({ kind: 'crash', code: 0, desc: details.reason, url: tab.displayUrl }),
       )
     })
-    // Pages never create windows: popups and target=_blank become tabs.
+    // Pages never create windows: popups and target=_blank become tabs. The two pages stay connected,
+    // which signing in through a popup depends on.
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (isLoadable(url)) {
-        this.create(url, {
-          activate: disposition !== 'background-tab',
-          index: this.indexAfter(tab),
-          group: tab.group,
-        })
+      if (!isLoadable(url) && url !== '' && url !== 'about:blank') {
+        void this.openExternal(wc, url)
+        return { action: 'deny' }
       }
-      return { action: 'deny' }
+      return {
+        action: 'allow',
+        outlivesOpener: true,
+        createWindow: (options) => {
+          // Missing when the link was opened by a modifier or middle click.
+          const { webContents: guest } = options as { webContents?: WebContents }
+          return this.create(url || undefined, {
+            activate: disposition !== 'background-tab',
+            index: this.indexAfter(tab),
+            group: tab.group,
+            opener: tab.id,
+            guest,
+          }).wc
+        },
+      }
     })
     wc.on('context-menu', (_e, params) =>
       showContextMenu(wc, params, {

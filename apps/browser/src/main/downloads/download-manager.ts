@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import type { DownloadAction, DownloadInfo } from '@boogle/protocol'
-import { app, type DownloadItem, dialog, type Session, shell } from 'electron'
+import { app, type DownloadItem, type Session, shell } from 'electron'
+import type { AskUser } from '../external'
 import { isInsecure } from '../net/site-guard'
 import { uniquePath } from './paths'
 import { isProgram } from './risk'
@@ -22,7 +23,10 @@ export class DownloadManager {
   private nextId = 1
   private timer: NodeJS.Timeout | null = null
 
-  constructor(private readonly onChange: (list: DownloadInfo[]) => void) {}
+  constructor(
+    private readonly onChange: (list: DownloadInfo[]) => void,
+    private readonly ask: AskUser,
+  ) {}
 
   attach(ses: Session): void {
     ses.on('will-download', (_e, item) => {
@@ -88,16 +92,13 @@ export class DownloadManager {
       const changed = e.insecure
         ? ' The connection was not encrypted, so it may have been changed.'
         : ''
-      const { response } = await dialog.showMessageBox({
-        type: 'warning',
-        title: 'Boogle Woogle',
-        message: `Open ${e.path.split('/').pop()}?`,
+      const answer = await this.ask({
+        icon: 'download',
+        title: `Open ${e.path.split('/').pop()}?`,
         detail: `This kind of file can run programs on your computer. Only open it if you trust where it came from.${from}${changed}`,
-        buttons: ['Cancel', 'Open anyway'],
-        defaultId: 0,
-        cancelId: 0,
+        buttons: [{ label: 'Cancel' }, { label: 'Open anyway', look: 'danger' }],
       })
-      if (response !== 1) return
+      if (answer !== 1) return
     }
     await shell.openPath(e.path)
   }

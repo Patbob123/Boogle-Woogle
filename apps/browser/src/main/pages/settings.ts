@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { PermissionKind, type SettingName, type Settings } from '@boogle/protocol'
 import { PERMISSIONS } from '../../permissions'
 import type { DefaultBrowserState } from '../default-browser'
+import { WEBMAIL } from '../mail'
 import type { EngineState } from '../net/engine-update'
 import type { ImportResult, ImportSource } from '../profile/import-browser'
 import { SEARCH_ENGINES } from '../url'
@@ -240,6 +241,16 @@ export function settingsHtml(p: SettingsPage): string {
           Object.entries(SEARCH_ENGINES).map(([id, e]) => [id, e.name]),
           'Used by the address bar and the new tab page',
           engineIcon(s.searchEngine, p.engineIcon),
+        )}
+        ${pick(
+          'mailApp',
+          'Open email links in',
+          [
+            ['ask', 'Ask the next time'],
+            ...Object.entries(WEBMAIL),
+            ['program', 'A mail program on this computer'],
+          ],
+          'Links that start a new message',
         )}
         ${toggle('searchSuggestions', 'Show search suggestions', 'What you type in the address bar is sent to the search engine')}
       </div>`,

@@ -7,6 +7,7 @@ import {
   type DownloadInfo,
   type ExtensionClick,
   type FindAction,
+  type Question,
   type SiteAction,
   type SiteInfo,
   type Suggestion,
@@ -84,6 +85,9 @@ export class BrowserWindowController {
   private overlay = false
   private sentCompact = false
   private popup: ExtensionPopup | null = null
+  /** Shown one at a time, the first one first. */
+  private questions: { question: Question; resolve: (button: number) => void }[] = []
+  private nextQuestion = 1
   private lastPopup = { id: '', closedAt: 0 }
 
   constructor(
@@ -121,6 +125,8 @@ export class BrowserWindowController {
       partition: deps.partition,
       zoom: deps.profile.zoom,
       siteCss: deps.profile.siteCss,
+      settings: deps.profile.settings,
+      ask: (q) => this.ask(q),
       blocker: deps.blocker,
       guard: deps.guard,
       extensions: deps.extensions,
@@ -171,6 +177,7 @@ export class BrowserWindowController {
       this.sendLayout()
       this.send(Channel.tabsState, this.tabs.state())
       this.send(Channel.downloadsState, deps.downloads())
+      this.sendQuestion()
       void this.sendButtons()
       this.profileChanged()
       // The first tab was opened before there was an address bar to put the cursor in.
@@ -189,6 +196,7 @@ export class BrowserWindowController {
     this.win.on('close', () => deps.onClosing(this))
     this.win.on('closed', () => {
       this.popup?.close()
+      for (const q of this.questions.splice(0)) q.resolve(0)
       this.tabs.destroyAll()
       if (!wc.isDestroyed()) wc.close()
       deps.onClosed(this)
@@ -204,6 +212,30 @@ export class BrowserWindowController {
   }
 
   /** Show the active tab's permission prompt, if it has one, and make room for it. */
+  /** Ask the user something, over the whole window. The answer is the number of the button. */
+  ask(question: Omit<Question, 'id'>): Promise<number> {
+    return new Promise((resolve) => {
+      if (this.win.isDestroyed()) return resolve(0)
+      this.questions.push({ question: { ...question, id: this.nextQuestion++ }, resolve })
+      this.sendQuestion()
+    })
+  }
+
+  answerQuestion(id: number, button: number): void {
+    const [first] = this.questions
+    if (first?.question.id !== id || button >= first.question.buttons.length) return
+    this.questions.shift()
+    this.sendQuestion()
+    if (!this.questions.length && this.tabs.active?.displayUrl) this.tabs.active.wc.focus()
+    first.resolve(button)
+  }
+
+  private sendQuestion(): void {
+    const question = this.questions[0]?.question ?? null
+    this.send(Channel.question, question)
+    if (question) this.chrome.webContents.focus()
+  }
+
   private syncPrompt(): void {
     // In split view the other page may be the one that asks.
     const prompt =
@@ -550,6 +582,8 @@ export class BrowserWindowController {
   }
 
   runCommand(c: Command): void {
+    // First things first.
+    if (this.questions.length && c.type !== 'quit') return
     const tabs = this.tabs
     switch (c.type) {
       case 'newTab':

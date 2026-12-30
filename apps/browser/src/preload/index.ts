@@ -7,6 +7,7 @@ import {
   type ExtensionButton,
   type FindResult,
   type PermissionPrompt,
+  type Question,
   type TabsState,
   type WindowLayout,
 } from '@boogle/protocol'
@@ -40,6 +41,8 @@ const api: BoogleApi = {
   siteAction: (action) => ipcRenderer.send(Channel.siteAction, action),
   onExtensionButtons: (cb) => listen<ExtensionButton[]>(Channel.extensionButtons, cb),
   clickExtension: (click) => ipcRenderer.send(Channel.extensionClick, click),
+  onQuestion: (cb) => listen<Question | null>(Channel.question, cb),
+  answerQuestion: (a) => ipcRenderer.send(Channel.questionAnswer, a),
   addStoreExtension: () => ipcRenderer.send(Channel.storeAdd),
   downloadAction: (action) => ipcRenderer.send(Channel.downloadAction, action),
   findAction: (action) => ipcRenderer.send(Channel.findAction, action),

@@ -16,6 +16,10 @@ export type WindowOpacity = z.infer<typeof WindowOpacity>
 export const ThemeMode = z.enum(['desktop', 'system', 'dark', 'light'])
 export type ThemeMode = z.infer<typeof ThemeMode>
 
+/** Where mailto: links go. `ask` until the user has chosen; `program` is one on this computer. */
+export const MailApp = z.enum(['ask', 'gmail', 'outlook', 'yahoo', 'proton', 'program'])
+export type MailApp = z.infer<typeof MailApp>
+
 export const Settings = z.object({
   searchEngine: SearchEngineId.default('duckduckgo'),
   searchSuggestions: z.boolean().default(true),
@@ -26,6 +30,7 @@ export const Settings = z.object({
   httpsOnly: z.boolean().default(true),
   /** Ask before opening a site known for phishing or malware. */
   warnDangerous: z.boolean().default(true),
+  mailApp: MailApp.default('ask'),
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
   theme: ThemeMode.default('desktop'),
