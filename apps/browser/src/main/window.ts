@@ -8,6 +8,7 @@ import {
   type ExtensionClick,
   type FindAction,
   type Question,
+  type Settings,
   type SiteAction,
   type SiteInfo,
   type Suggestion,
@@ -83,6 +84,8 @@ export class BrowserWindowController {
   private shownPrompt: number | null = null
   /** The chrome UI is above the page, because it has something to show there. */
   private overlay = false
+  /** The settings the open pages were last drawn with. */
+  private drawn: Settings
   private sentCompact = false
   private popup: ExtensionPopup | null = null
   /** Shown one at a time, the first one first. */
@@ -96,6 +99,7 @@ export class BrowserWindowController {
     url?: string,
   ) {
     this.private = deps.partition !== undefined
+    this.drawn = deps.profile.settings.get()
     this.win = new BaseWindow({
       width: 1280,
       height: 800,
@@ -399,6 +403,15 @@ export class BrowserWindowController {
     this.sendLayout()
     this.tabs.layout()
     this.tabs.notify()
+    const settings = this.deps.profile.settings.get()
+    const before = this.drawn
+    if (settings === before) return
+    this.drawn = settings
+    // Only for what the new tab page shows, so that it doesn't blink when the bars change.
+    this.tabs.refreshInternal(
+      settings.windowOpacity !== before.windowOpacity ||
+        settings.searchEngine !== before.searchEngine,
+    )
   }
 
   private sendBookmarks(): void {

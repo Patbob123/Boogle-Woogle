@@ -958,6 +958,21 @@ export class TabManager {
       if (wc.getURL().startsWith('boogle://')) void wc.insertCSS(css).catch(() => {})
   }
 
+  /**
+   * A setting changed: load the internal pages again that were filled in with the old ones. A settings
+   * page on screen is left alone, as it may be the one saving the change; it loads again by itself.
+   */
+  refreshInternal(newTabs: boolean): void {
+    for (const tab of this.living) {
+      const url = tab.wc.getURL()
+      if (
+        (newTabs && url.startsWith(NEWTAB_URL)) ||
+        (url.startsWith('boogle://settings') && !this.shown.includes(tab))
+      )
+        tab.wc.reload()
+    }
+  }
+
   /** The user's own CSS for the site, if there is any, in place of what was there. */
   private async styleSite(tab: Tab): Promise<void> {
     const { wc } = tab

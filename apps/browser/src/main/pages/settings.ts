@@ -246,6 +246,7 @@ export function settingsHtml(p: SettingsPage): string {
           ['right', 'Right'],
           ['left', 'Left'],
         ])}
+        ${row('Window buttons', '', { href: 'boogle://settings/buttons', note: 'Move minimize, maximize and close to the left or right, or change how they look', words: 'side' })}
       </div>`,
     },
     {

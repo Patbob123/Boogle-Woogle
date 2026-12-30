@@ -1066,6 +1066,47 @@ test('colours follow the theme file while running, and the settings', async () =
   }
 })
 
+test('a changed setting reaches new tab pages that are already open, in every window', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    await pageAt(app, 'boogle://newtab')
+    await ui.getByLabel('New tab', { exact: true }).click()
+    await app.evaluate(({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().includes('renderer'))
+      wc?.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: ['control'] })
+    })
+    const open = () => app.windows().filter((p) => p.url().startsWith('boogle://newtab'))
+    await expect.poll(() => open().length).toBe(3)
+    /** How clear the sky is and which search engine is used, on every open new tab page. */
+    const seen = () =>
+      Promise.all(
+        open().map((p) =>
+          p
+            .evaluate(() => [
+              getComputedStyle(document.documentElement).getPropertyValue('--clear').trim(),
+              new URL(document.querySelector('form')?.action ?? '').hostname,
+            ])
+            .catch(() => []),
+        ),
+      )
+    await go(ui, 'boogle://settings/appearance')
+    const settings = await pageAt(app, 'boogle://settings')
+    await expect.poll(async () => (await seen()).map(([clear]) => clear)).toEqual(['0.28', '0.28'])
+    await settings.locator('#windowOpacity select').selectOption('100')
+    await expect.poll(async () => (await seen()).map(([clear]) => clear)).toEqual(['1', '1'])
+    await go(ui, 'boogle://settings/search')
+    await settings.locator('#searchEngine select').selectOption('google')
+    await expect
+      .poll(async () => (await seen()).map(([, host]) => host))
+      .toEqual(['www.google.com', 'www.google.com'])
+  } finally {
+    await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('compact mode hides the bars until they are wanted @alone', async () => {
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
   const server = createServer((_req, res) => {
@@ -2696,8 +2737,14 @@ test('the window buttons are icons, and can be changed in the settings', async (
     await ui.waitForTimeout(200)
     await shoot(ui, 'buttons-icons')
 
-    await go(ui, 'boogle://settings/buttons')
+    // Appearance leads there too.
+    await go(ui, 'boogle://settings/appearance')
     const settings = await pageAt(app, 'boogle://settings')
+    await shoot(settings, 'buttons-link')
+    await settings
+      .locator('a[href="boogle://settings/buttons"]', { hasText: 'left or right' })
+      .click()
+    await expect(settings.locator('#buttonSide select')).toBeVisible()
     await ui.waitForTimeout(300)
     await shoot(settings, 'buttons-settings')
     await settings.locator('#buttonSide select').selectOption('right')
