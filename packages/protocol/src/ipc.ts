@@ -17,7 +17,8 @@ export const Channel = {
   historyGo: 'nav:history-go',
   windowControl: 'window:control',
   layout: 'window:layout',
-  appMenu: 'ui:app-menu',
+  menuCommand: 'ui:menu-command',
+  downloadsOpen: 'downloads:open',
   bookmarksState: 'bookmarks:state',
   bookmarkPage: 'bookmarks:page',
   bookmarkAction: 'bookmarks:action',
@@ -26,8 +27,7 @@ export const Channel = {
   permissionPrompt: 'permission:prompt',
   permissionAnswer: 'permission:answer',
   siteInfo: 'site:info',
-  sitePermissionReset: 'site:permission-reset',
-  siteAdblock: 'site:adblock',
+  siteAction: 'site:action',
   extensionButtons: 'extensions:buttons',
   extensionClick: 'extensions:click',
   storeAdd: 'extensions:store-add',
@@ -122,6 +122,33 @@ export const NavAction = z.enum([
   'reader',
 ])
 export type NavAction = z.infer<typeof NavAction>
+
+/** What the "≡" menu can do. */
+export const MenuCommand = z.enum([
+  'newTab',
+  'newWindow',
+  'newPrivateWindow',
+  'history',
+  'bookmarks',
+  'downloads',
+  'extensions',
+  'privacy',
+  'zoomIn',
+  'zoomOut',
+  'zoomReset',
+  'fullscreen',
+  'print',
+  'savePdf',
+  'find',
+  'reader',
+  'pip',
+  'bookmarksBar',
+  'compact',
+  'settings',
+  'about',
+  'quit',
+])
+export type MenuCommand = z.infer<typeof MenuCommand>
 
 export const DownloadInfo = z.object({
   id: z.number().int(),
@@ -271,14 +298,29 @@ export const SiteInfo = z.object({
   permissions: z.array(z.object({ kind: PermissionKind, allow: z.boolean() })),
   /** Ad blocking here; "disabled" means it is off for every site, in the settings. */
   adblock: z.enum(['on', 'off', 'disabled']),
+  /** How many cookies it can read. */
+  cookies: z.number().int(),
 })
 export type SiteInfo = z.infer<typeof SiteInfo>
 
-export const SitePermissionReset = z.object({ origin: z.string().max(2048), kind: PermissionKind })
-export type SitePermissionReset = z.infer<typeof SitePermissionReset>
-
-export const SiteAdblock = z.object({ origin: z.string().max(2048), on: z.boolean() })
-export type SiteAdblock = z.infer<typeof SiteAdblock>
+const siteOrigin = z.string().max(2048)
+/** What the site popover can do. */
+export const SiteAction = z.discriminatedUnion('type', [
+  /** `allow: null` forgets the answer, so the site has to ask again. */
+  z.object({
+    type: z.literal('permission'),
+    origin: siteOrigin,
+    kind: PermissionKind,
+    allow: z.boolean().nullable(),
+  }),
+  /** Turn ad blocking on or off for the site, and reload. */
+  z.object({ type: z.literal('adblock'), origin: siteOrigin, on: z.boolean() }),
+  /** Delete its cookies and everything it has stored, and reload. */
+  z.object({ type: z.literal('clearData'), origin: siteOrigin }),
+  /** Open the page with all of its permissions. */
+  z.object({ type: z.literal('settings'), origin: siteOrigin }),
+])
+export type SiteAction = z.infer<typeof SiteAction>
 
 /** One extension's toolbar button, as it looks for the active tab. */
 export const ExtensionButton = z.object({
@@ -310,13 +352,11 @@ export interface BoogleApi {
   onFocusOmnibox(cb: () => void): () => void
   /** True while a popover is open: main raises the chrome UI above the page so it can draw over it. */
   setOverlay(open: boolean): void
-  appMenu(): void
+  menuCommand(command: MenuCommand): void
   onPermissionPrompt(cb: (prompt: PermissionPrompt | null) => void): () => void
   answerPermission(a: PermissionAnswer): void
   getSiteInfo(): Promise<SiteInfo | null>
-  resetSitePermission(req: SitePermissionReset): void
-  /** Turn ad blocking on or off for a site, and reload the active tab. */
-  setSiteAdblock(req: SiteAdblock): void
+  siteAction(action: SiteAction): void
   suggest(req: SuggestRequest): Promise<Suggestion[]>
   onBookmarks(cb: (bar: BookmarksBar) => void): () => void
   /** The star: bookmark the page if it isn't yet, and open the editor. */
@@ -334,4 +374,6 @@ export interface BoogleApi {
   getHistory(direction: HistoryDirection): Promise<HistoryEntry[]>
   goToHistory(go: HistoryGo): void
   onDownloads(cb: (list: DownloadInfo[]) => void): () => void
+  /** Show the list of downloads. */
+  onDownloadsOpen(cb: () => void): () => void
 }

@@ -28,7 +28,7 @@ const api: BoogleApi = {
   onTabs: (cb) => listen<TabsState>(Channel.tabsState, cb),
   onLayout: (cb) => listen<WindowLayout>(Channel.layout, cb),
   setOverlay: (open) => ipcRenderer.send(Channel.overlay, open),
-  appMenu: () => ipcRenderer.send(Channel.appMenu),
+  menuCommand: (command) => ipcRenderer.send(Channel.menuCommand, command),
   onBookmarks: (cb) => listen<BookmarksBar>(Channel.bookmarksState, cb),
   bookmarkPage: () => ipcRenderer.send(Channel.bookmarkPage),
   bookmarkAction: (action) => ipcRenderer.send(Channel.bookmarkAction, action),
@@ -37,8 +37,7 @@ const api: BoogleApi = {
   onPermissionPrompt: (cb) => listen<PermissionPrompt | null>(Channel.permissionPrompt, cb),
   answerPermission: (a) => ipcRenderer.send(Channel.permissionAnswer, a),
   getSiteInfo: () => ipcRenderer.invoke(Channel.siteInfo),
-  resetSitePermission: (req) => ipcRenderer.send(Channel.sitePermissionReset, req),
-  setSiteAdblock: (req) => ipcRenderer.send(Channel.siteAdblock, req),
+  siteAction: (action) => ipcRenderer.send(Channel.siteAction, action),
   onExtensionButtons: (cb) => listen<ExtensionButton[]>(Channel.extensionButtons, cb),
   clickExtension: (click) => ipcRenderer.send(Channel.extensionClick, click),
   addStoreExtension: () => ipcRenderer.send(Channel.storeAdd),
@@ -49,6 +48,7 @@ const api: BoogleApi = {
   getHistory: (direction) => ipcRenderer.invoke(Channel.historyList, direction),
   goToHistory: (go) => ipcRenderer.send(Channel.historyGo, go),
   onDownloads: (cb) => listen<DownloadInfo[]>(Channel.downloadsState, cb),
+  onDownloadsOpen: (cb) => listen<void>(Channel.downloadsOpen, () => cb()),
   onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
 

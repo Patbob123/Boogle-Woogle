@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import type { ExtensionButton, StoreOffer } from '@boogle/protocol'
 import {
@@ -12,13 +12,8 @@ import {
   type WebContents,
 } from 'electron'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
-import {
-  badgeColor,
-  describeAccess,
-  type ManifestSummary,
-  summarizeManifest,
-  translatedName,
-} from './describe'
+import { badgeColor, describeAccess, type ManifestSummary } from './describe'
+import { readManifest } from './manifest'
 import type { ExtensionRow, ExtensionStore } from './store'
 import { download, isNewer, latestVersion, storeIdOf, unpack } from './web-store'
 
@@ -206,6 +201,11 @@ export class ExtensionHost {
       error: this.errors.get(row.path) ?? null,
       update: this.approvals.get(row.path)?.version ?? null,
     }))
+  }
+
+  /** Is this Web Store extension installed? */
+  has(id: string): boolean {
+    return !!this.store.fromStore(id)
   }
 
   private loaded(path: string): Extension | undefined {
@@ -425,29 +425,11 @@ export class ExtensionHost {
   }
 }
 
-const messageOf = (e: unknown): string =>
-  e instanceof Error && e.message ? e.message : 'It could not be loaded.'
-
-/** What the extension in this folder says about itself, with its name in the default language. */
-async function readManifest(folder: string): Promise<ManifestSummary | null> {
-  try {
-    const json = (await readFile(join(folder, 'manifest.json'), 'utf8')).replace(/^\uFEFF/, '')
-    const summary = summarizeManifest(json)
-    const name = summary && translatedName(json)
-    if (!name) return summary
-    const messages = JSON.parse(await readFile(join(folder, name.file), 'utf8')) as Record<
-      string,
-      { message?: unknown }
-    >
-    const hit = Object.entries(messages).find(([k]) => k.toLowerCase() === name.key)?.[1].message
-    return typeof hit === 'string' ? { ...summary, name: hit } : summary
-  } catch {
-    return null
-  }
-}
-
 const at = (extensionId: string, tabId: number, right: number): ClickDetails => ({
   extensionId,
   tabId,
   anchorRect: { x: right, y: 40, width: 0, height: 32 },
 })
+
+const messageOf = (e: unknown): string =>
+  e instanceof Error && e.message ? e.message : 'It could not be loaded.'

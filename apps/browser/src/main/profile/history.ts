@@ -1,4 +1,4 @@
-import type { Db } from './db'
+import { type Db, transaction } from './db'
 
 export interface HistoryRow {
   url: string
@@ -30,6 +30,19 @@ export class HistoryStore {
     this.db
       .prepare('INSERT INTO visits (url, title, visited_at) VALUES (?, ?, ?)')
       .run(url, title, this.now())
+  }
+
+  /** Add another browser's visits, leaving out those that are here already. Returns how many were new. */
+  import(visits: { url: string; title: string; at: number }[]): number {
+    const put = this.db.prepare(
+      `INSERT INTO visits (url, title, visited_at) SELECT ?, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM visits WHERE url = ? AND visited_at = ?)`,
+    )
+    let count = 0
+    transaction(this.db, () => {
+      for (const v of visits) count += Number(put.run(v.url, v.title, v.at, v.url, v.at).changes)
+    })
+    return count
   }
 
   setTitle(url: string, title: string): void {

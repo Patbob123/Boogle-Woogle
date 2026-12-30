@@ -18,6 +18,15 @@ export class PermissionStore {
       .run(origin, kind, allow ? 1 : 0)
   }
 
+  /** Every site that has been given an answer, in alphabetical order. */
+  origins(): string[] {
+    const rows = this.db.prepare('SELECT DISTINCT origin FROM permissions').all()
+    const name = (o: string) => o.replace(/^https?:\/\/(www\.)?/, '')
+    return (rows as { origin: string }[])
+      .map((r) => r.origin)
+      .sort((a, b) => name(a).localeCompare(name(b)))
+  }
+
   forOrigin(origin: string): { kind: PermissionKind; allow: boolean }[] {
     const rows = this.db
       .prepare('SELECT permission, allow FROM permissions WHERE origin = ? ORDER BY permission')

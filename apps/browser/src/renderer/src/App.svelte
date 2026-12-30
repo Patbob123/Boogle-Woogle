@@ -9,10 +9,12 @@ import type {
   TabsState,
   WindowLayout,
 } from '@boogle/protocol'
+import { PERMISSIONS } from '../../permissions'
+import AppMenu from './AppMenu.svelte'
 import BookmarkEditor from './BookmarkEditor.svelte'
 import Bookmarks from './Bookmarks.svelte'
 import Downloads from './Downloads.svelte'
-import { PERMISSION_LABELS, tintPath } from './display'
+import { tintPath } from './display'
 import FindBar from './FindBar.svelte'
 import Icon from './Icon.svelte'
 import Omnibox from './Omnibox.svelte'
@@ -66,6 +68,9 @@ $effect(() => {
     }),
     window.boogle.onBookmarks((b) => {
       bar = b
+    }),
+    window.boogle.onDownloadsOpen(() => {
+      ui.popover = 'downloads'
     }),
     window.boogle.onFocusOmnibox(() => omnibox?.focus()),
   ]
@@ -242,7 +247,12 @@ $effect(() => {
           class:update={layout.updateReady}
           aria-label="Menu"
           title={layout.updateReady ? 'Menu: a security update is available' : undefined}
-          onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
+          aria-haspopup="menu"
+          aria-expanded={ui.popover === 'menu'}
+          onclick={(e) => {
+            e.stopPropagation()
+            ui.popover = ui.popover === 'menu' ? null : 'menu'
+          }}><Icon name="menu" /></button>
       </div>
     </div>
     {#if bar.visible}
@@ -252,13 +262,14 @@ $effect(() => {
   {#if prompt}
     {@const p = prompt}
     <div class="prompt" role="alertdialog" aria-label="Permission request">
-      <span><b>{p.origin.replace(/^https:\/\//, '')}</b> wants to use: {p.kinds.map((k) => PERMISSION_LABELS[k]).join(', ')}</span>
+      <span><b>{p.origin.replace(/^https:\/\//, '')}</b> wants to use: {p.kinds.map((k) => PERMISSIONS[k].label).join(', ')}</span>
       <button onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'allow' })}>Allow</button>
       <button onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'block' })}>Block</button>
       <button aria-label="Not now" onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'dismiss' })}>×</button>
     </div>
   {/if}
   <BookmarkEditor />
+  <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} />
   <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'reload'}
     <div class="hist reload" role="menu">
@@ -299,14 +310,15 @@ $effect(() => {
     position: fixed;
     inset: 0;
     border-radius: 14px;
-    border: 1px solid var(--border);
-    box-sizing: border-box;
     overflow: hidden;
   }
   .tint {
     position: fixed;
     inset: 0;
     z-index: -1;
+    box-sizing: border-box;
+    /* Here and not on the frame, where it would keep the mouse from the tabs at the very top. */
+    border: 1px solid var(--edge, var(--border));
     border-radius: inherit;
     background: linear-gradient(
       115deg,
@@ -319,6 +331,8 @@ $effect(() => {
   }
   .frame.maximized {
     border-radius: 0;
+  }
+  .maximized .tint {
     border: 0;
   }
   .top {
@@ -481,7 +495,7 @@ $effect(() => {
   }
   .frame.private {
     --tint-base: var(--tint-private);
-    border-color: var(--border-private);
+    --edge: var(--border-private);
   }
   .badge {
     padding: 3px 10px;

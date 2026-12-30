@@ -1,9 +1,5 @@
-import type { Settings } from '@boogle/protocol'
-import type { DefaultBrowserState } from '../default-browser'
-import type { EngineState } from '../net/engine-update'
 import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
-import { SEARCH_ENGINES } from '../url'
 
 export function esc(s: string): string {
   return s.replace(
@@ -12,7 +8,7 @@ export function esc(s: string): string {
   )
 }
 
-const CSS = `
+export const CSS = `
   :root{--field:color-mix(in srgb,var(--text) 8%,transparent);--field-hover:color-mix(in srgb,var(--text) 14%,transparent);
     --muted:color-mix(in srgb,var(--text) 65%,transparent)}
   html,body{min-height:100%;margin:0}
@@ -50,7 +46,7 @@ function layout(title: string, body: string): string {
 <body><main>${body}</main></body></html>`
 }
 
-const hidden = (name: string, value: string | number) =>
+export const hidden = (name: string, value: string | number) =>
   `<input type="hidden" name="${name}" value="${esc(String(value))}">`
 
 /** A form that posts one action back to the internal page it is on. */
@@ -196,103 +192,5 @@ export function extensionsHtml(
     <p class="muted">To add one from the <a href="https://chromewebstore.google.com/" style="text-decoration:underline">Chrome Web Store</a>,
     open its page there and press “Add to Boogle” in the toolbar. Those are kept up to date.</p>
     <p class="muted">Extensions don't run in private windows. Reload open pages after adding one.</p>`,
-  )
-}
-
-/** What the key to the cookies on disk is kept in: the system's keyring, nothing safe, or there is no key. */
-export type CookieKey = 'keyring' | 'weak' | 'off'
-
-function securityHtml(engine: EngineState, cookies: CookieKey): string {
-  const { current, next, ended, checked } = engine
-  const update = !next
-    ? `<p>Browser engine: Electron ${esc(current)}${checked ? ', up to date.' : '.'}</p>`
-    : `<p><b>Security update available.</b> Boogle Woogle runs on Electron ${esc(current)}, and ${esc(next)} is out.${ended ? ' Your version no longer gets security fixes.' : ''}</p>
-      <p class="muted">In the boogle folder, run <code>pnpm --filter boogle update electron@${esc(next)}</code>, then install the package again.</p>`
-  const saved = {
-    keyring: 'Cookies are encrypted on disk, with a key in your system’s keyring.',
-    weak: 'No keyring was found, so the cookies on disk are easy to decrypt. Turn on KWallet or GNOME Keyring to protect them.',
-    off: 'Cookies are not encrypted on disk in this development version.',
-  }[cookies]
-  return `<h2>Security</h2>${update}<p>${saved}</p>`
-}
-
-export function settingsHtml(
-  token: string,
-  s: Settings,
-  isDefault: DefaultBrowserState = 'unavailable',
-  security?: { engine: EngineState; cookies: CookieKey },
-): string {
-  const options = Object.entries(SEARCH_ENGINES)
-    .map(
-      ([id, e]) =>
-        `<option value="${id}"${id === s.searchEngine ? ' selected' : ''}>${e.name}</option>`,
-    )
-    .join('')
-  const sleep = Object.entries({
-    15: 'After 15 minutes',
-    30: 'After 30 minutes',
-    60: 'After 1 hour',
-    180: 'After 3 hours',
-    0: 'Never',
-  })
-    .sort(([a], [b]) => (Number(a) || Infinity) - (Number(b) || Infinity))
-    .map(
-      ([n, label]) =>
-        `<option value="${n}"${Number(n) === s.sleepAfter ? ' selected' : ''}>${label}</option>`,
-    )
-    .join('')
-  const opacity = [
-    [100, 'Off'],
-    [80, 'A little'],
-    [55, 'Translucent'],
-    [35, 'Very translucent'],
-  ]
-    .map(
-      ([n, label]) =>
-        `<option value="${n}"${n === s.windowOpacity ? ' selected' : ''}>${label}</option>`,
-    )
-    .join('')
-  const theme = Object.entries({
-    desktop: 'From ~/.config/theme/theme.conf',
-    system: 'Light or dark, like the system',
-    dark: 'Dark',
-    light: 'Light',
-  })
-    .map(
-      ([id, label]) =>
-        `<option value="${id}"${id === s.theme ? ' selected' : ''}>${label}</option>`,
-    )
-    .join('')
-  const check = (name: keyof Settings, label: string) =>
-    `<label class="field"><span>${label}</span><input type="checkbox" name="${name}"${s[name] ? ' checked' : ''}></label>`
-  return layout(
-    'Settings',
-    `<h1>Settings</h1>${form(
-      token,
-      'settings.save',
-      `<label class="field"><span>Search engine</span><select name="searchEngine">${options}</select></label>
-      ${check('searchSuggestions', 'Show suggestions from the search engine while typing')}
-      ${check('blockAds', 'Block ads and trackers')}
-      ${check('warnDangerous', 'Warn before opening sites known for phishing or malware')}
-      ${check('httpsOnly', 'Warn before opening sites without an encrypted connection')}
-      ${check('restoreSession', 'Reopen your windows and tabs on startup')}
-      ${check('showBookmarksBar', 'Show the bookmarks bar')}
-      ${check('compact', 'Compact mode: hide the bars until the mouse reaches the top of the window (Ctrl+Alt+C)')}
-      <label class="field"><span>Put background tabs to sleep to save memory</span><select name="sleepAfter">${sleep}</select></label>
-      <label class="field"><span>Colours</span><select name="theme">${theme}</select></label>
-      <label class="field"><span>See-through window</span><select name="windowOpacity">${opacity}</select></label>
-      <p><button>Save</button></p>`,
-    )}${security ? securityHtml(security.engine, security.cookies) : ''}<h2>Default browser</h2>${
-      {
-        yes: '<p>Links from other programs open in Boogle Woogle.</p>',
-        no: form(
-          token,
-          'browser.default',
-          '<div class="field"><span>Open links from other programs in Boogle Woogle</span><button>Make default</button></div>',
-        ),
-        unavailable:
-          '<p class="muted">Install the Boogle Woogle package to make it your default browser.</p>',
-      }[isDefault]
-    }`,
   )
 }

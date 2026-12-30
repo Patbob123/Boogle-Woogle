@@ -1,26 +1,25 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { PageAction } from '@boogle/protocol'
+import { homedir } from 'node:os'
+import { PageAction, settingPatch } from '@boogle/protocol'
 import { app, dialog, protocol, type Session, safeStorage } from 'electron'
 import { defaultBrowser, makeDefaultBrowser } from './default-browser'
 import { errorPageHtml, parseErrorUrl } from './error-page'
 import type { ExtensionHost } from './extensions/host'
+import { readManifest } from './extensions/manifest'
 import type { EngineState } from './net/engine-update'
+import { originOf } from './net/permissions'
 import { newTabCsp, newTabHtml } from './pages/newtab'
-import {
-  bookmarksHtml,
-  type CookieKey,
-  extensionsHtml,
-  historyHtml,
-  privacyHtml,
-  settingsHtml,
-} from './pages/render'
+import { bookmarksHtml, extensionsHtml, historyHtml, privacyHtml } from './pages/render'
+import { type CookieKey, SETTINGS_CSP, settingsHtml } from './pages/settings'
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
+import { type ImportResult, importBrowser, importSources } from './profile/import-browser'
 import { clearData, cookieSites, removeSite } from './profile/site-data'
 import { readerCsp, readerHtml } from './reader/page'
 import type { ArticleStore } from './reader/reader'
 import { type Theme, themeCss } from './theme'
+import { SEARCH_ENGINES } from './url'
 
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
@@ -43,6 +42,10 @@ function cookieKey(): CookieKey {
   const backend = safeStorage.getSelectedStorageBackend()
   return backend === 'basic_text' || backend === 'unknown' ? 'weak' : 'keyring'
 }
+
+const otherBrowsers = () => importSources(app.getPath('appData'), homedir())
+/** What the last import did, for the settings page to tell. */
+let imported: ImportResult | null = null
 
 async function importBookmarks(profile: Profile): Promise<void> {
   const picked = await dialog.showOpenDialog({
@@ -69,8 +72,27 @@ async function run(
 ): Promise<void> {
   switch (a.action) {
     case 'settings.save': {
-      const { action: _, ...patch } = a
-      profile.settings.update(patch)
+      const patch = settingPatch(a.name, a.value)
+      if (patch) profile.settings.update(patch)
+      break
+    }
+    case 'permission.set': {
+      const origin = originOf(a.origin)
+      if (!origin) break
+      if (a.value === 'ask') profile.permissions.reset(origin, a.kind)
+      else profile.permissions.set(origin, a.kind, a.value === 'allow')
+      break
+    }
+    case 'import.run': {
+      // Only what we found ourselves, never a path from the form.
+      const source = (await otherBrowsers()).find((s) => s.id === a.source)
+      if (!source) break
+      imported = await importBrowser(source, profile, {
+        ...a,
+        scratch: app.getPath('userData'),
+        hasExtension: (id) => extensions.has(id),
+        extensionName: async (folder) => (await readManifest(folder))?.name ?? null,
+      })
       break
     }
     case 'browser.default':
@@ -154,9 +176,11 @@ export function handleInternalScheme(
       const action = PageAction.safeParse(fields)
       if (!action.success) return new Response('Bad request', { status: 400 })
       await run(profile, data, extensions, action.data)
+      // Back to the setting that was changed, for the scroll position and the Tab key.
+      const at = action.data.action === 'settings.save' ? `#${action.data.name}` : ''
       return new Response(null, {
         status: 303,
-        headers: { location: `boogle://${url.host}${url.pathname}` },
+        headers: { location: `boogle://${url.host}${url.pathname}${url.search}${at}` },
       })
     }
     switch (url.host) {
@@ -187,14 +211,32 @@ export function handleInternalScheme(
         return page(privacyHtml(token, await cookieSites(data)), PAGE_CSP)
       case 'extensions':
         return page(extensionsHtml(token, extensions.list()), PAGE_CSP)
-      case 'settings':
+      case 'settings': {
+        const site = originOf(url.searchParams.get('site') ?? '')
         return page(
-          settingsHtml(token, profile.settings.get(), await defaultBrowser(), {
+          settingsHtml({
+            token,
+            path: url.pathname.slice(1),
+            query: url.searchParams.get('q') ?? '',
+            settings: profile.settings.get(),
+            isDefault: await defaultBrowser(),
             engine: engine(),
             cookies: cookieKey(),
+            version: app.getVersion(),
+            sources: await otherBrowsers(),
+            imported,
+            site,
+            permissions: (site ? [site] : profile.permissions.origins()).map((origin) => ({
+              origin,
+              answers: profile.permissions.forOrigin(origin),
+            })),
+            engineIcon: profile.favicons.get(
+              SEARCH_ENGINES[profile.settings.get().searchEngine].action,
+            ),
           }),
-          PAGE_CSP,
+          SETTINGS_CSP,
         )
+      }
       case 'reader': {
         const article = articles.get(request.url)
         if (article) return page(readerHtml(article), readerCsp)

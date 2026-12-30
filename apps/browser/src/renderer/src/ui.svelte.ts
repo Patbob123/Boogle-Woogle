@@ -4,6 +4,7 @@
  */
 export const ui = $state<{
   popover:
+    | 'menu'
     | 'downloads'
     | 'tabmenu'
     | 'history'
@@ -14,8 +15,11 @@ export const ui = $state<{
     | null
   editing: boolean
   finding: boolean
+  /** Left edge of the site button, where its popover opens. */
+  siteAt: number
 }>({
   popover: null,
   editing: false,
   finding: false,
+  siteAt: 0,
 })

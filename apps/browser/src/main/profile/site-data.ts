@@ -1,5 +1,5 @@
 import type { PageAction } from '@boogle/protocol'
-import type { Session } from 'electron'
+import type { Cookie, Session } from 'electron'
 import type { Profile } from '.'
 
 const bare = (domain: string) => domain.replace(/^\./, '')
@@ -25,6 +25,26 @@ export async function removeSite(ses: Session, domain: string): Promise<void> {
   }
   for (const scheme of ['https', 'http'])
     await ses.clearStorageData({ origin: `${scheme}://${domain}` })
+  await ses.cookies.flushStore()
+}
+
+/** The cookies a site can read: its own, and those shared by the whole domain it belongs to. */
+export async function siteCookies(ses: Session, origin: string): Promise<Cookie[]> {
+  const { hostname } = new URL(origin)
+  return (await ses.cookies.get({})).filter((c) => {
+    const d = bare(c.domain ?? '')
+    return d === hostname || (!c.hostOnly && !!d && hostname.endsWith(`.${d}`))
+  })
+}
+
+/** Delete those cookies, and what the site has stored. */
+export async function clearSite(ses: Session, origin: string): Promise<void> {
+  for (const c of await siteCookies(ses, origin))
+    await ses.cookies.remove(
+      `${c.secure ? 'https' : 'http'}://${bare(c.domain ?? '')}${c.path ?? '/'}`,
+      c.name,
+    )
+  await ses.clearStorageData({ origin })
   await ses.cookies.flushStore()
 }
 

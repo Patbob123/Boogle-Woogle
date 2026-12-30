@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PermissionKind } from './ipc'
 
 export const SearchEngineId = z.enum(['duckduckgo', 'google', 'brave', 'startpage', 'bing'])
 export type SearchEngineId = z.infer<typeof SearchEngineId>
@@ -33,6 +34,20 @@ export const Settings = z.object({
 })
 export type Settings = z.infer<typeof Settings>
 
+export const SettingName = Settings.keyof()
+export type SettingName = z.infer<typeof SettingName>
+
+/** The change a form field asks for; null when the setting doesn't take that value. */
+export function settingPatch(name: SettingName, value: string | undefined): Partial<Settings> | null {
+  const now = Settings.parse({})[name]
+  const typed =
+    typeof now === 'boolean' ? value === 'on' : typeof now === 'number' ? Number(value) : value
+  // Without a value the schema would fill in the default.
+  if (typed === undefined) return null
+  const parsed = Settings.shape[name].safeParse(typed)
+  return parsed.success ? { [name]: parsed.data } : null
+}
+
 /** A checkbox in an HTML form: present when ticked, absent otherwise. */
 const checkbox = z
   .literal('on')
@@ -51,19 +66,25 @@ const folder = z
  * Field values arrive as strings.
  */
 export const PageAction = z.discriminatedUnion('action', [
+  /** One setting. A switch that is off sends no value, as HTML has it. */
   z.object({
     action: z.literal('settings.save'),
-    searchEngine: SearchEngineId,
-    searchSuggestions: checkbox,
-    restoreSession: checkbox,
-    showBookmarksBar: checkbox,
-    blockAds: checkbox,
-    httpsOnly: checkbox,
-    warnDangerous: checkbox,
-    sleepAfter: z.coerce.number().pipe(SleepAfter),
-    windowOpacity: z.coerce.number().pipe(WindowOpacity),
-    theme: ThemeMode,
-    compact: checkbox,
+    name: SettingName,
+    value: z.string().max(100).optional(),
+  }),
+  z.object({
+    action: z.literal('permission.set'),
+    origin: z.string().min(1).max(2048),
+    kind: PermissionKind,
+    value: z.enum(['ask', 'allow', 'block']),
+  }),
+  z.object({
+    action: z.literal('import.run'),
+    /** Which browser profile, by the id the page was given. */
+    source: z.string().min(1).max(500),
+    bookmarks: checkbox,
+    history: checkbox,
+    settings: checkbox,
   }),
   z.object({ action: z.literal('browser.default') }),
   z.object({ action: z.literal('history.delete'), url: z.string().max(8192) }),

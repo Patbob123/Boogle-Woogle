@@ -7,9 +7,8 @@ import {
   type DownloadInfo,
   type ExtensionClick,
   type FindAction,
-  type SiteAdblock,
+  type SiteAction,
   type SiteInfo,
-  type SitePermissionReset,
   type Suggestion,
   type SuggestRequest,
   type WindowLayout,
@@ -35,6 +34,7 @@ import { print, savePdf } from './print'
 import type { Profile } from './profile'
 import type { Bookmark } from './profile/bookmarks'
 import type { SavedWindow } from './profile/session'
+import { clearSite, siteCookies } from './profile/site-data'
 import type { ArticleStore } from './reader/reader'
 import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
@@ -265,25 +265,43 @@ export class BrowserWindowController {
     this.popup = popup
   }
 
-  siteInfo(): SiteInfo | null {
-    const origin = originOf(this.tabs.active?.displayUrl ?? '')
-    if (!origin) return null
+  async siteInfo(): Promise<SiteInfo | null> {
+    const tab = this.tabs.active
+    const origin = originOf(tab?.displayUrl ?? '')
+    if (!tab || !origin) return null
     const { permissions, settings } = this.deps.profile
     const on = this.deps.blocker.isOn(origin)
     return {
       origin,
       permissions: permissions.forOrigin(origin),
       adblock: !settings.get().blockAds ? 'disabled' : on ? 'on' : 'off',
+      cookies: (await siteCookies(tab.wc.session, origin)).length,
     }
   }
 
-  setSiteAdblock(req: SiteAdblock): void {
-    this.deps.profile.adblock.set(req.origin, req.on)
-    this.tabs.nav('reload', NEWTAB_URL)
-  }
-
-  resetSitePermission(req: SitePermissionReset): void {
-    this.deps.profile.permissions.reset(req.origin, req.kind)
+  async siteAction(a: SiteAction): Promise<void> {
+    const { adblock, permissions } = this.deps.profile
+    switch (a.type) {
+      case 'permission':
+        if (a.allow === null) permissions.reset(a.origin, a.kind)
+        else permissions.set(a.origin, a.kind, a.allow)
+        break
+      case 'adblock':
+        adblock.set(a.origin, a.on)
+        this.tabs.nav('reload', NEWTAB_URL)
+        break
+      case 'clearData': {
+        const tab = this.tabs.active
+        if (!tab) break
+        await clearSite(tab.wc.session, a.origin)
+        // Unless the user has moved on in the meantime.
+        if (this.tabs.active === tab) this.tabs.nav('reload', NEWTAB_URL)
+        break
+      }
+      case 'settings':
+        this.tabs.create(`boogle://settings/permissions?site=${encodeURIComponent(a.origin)}`)
+        break
+    }
   }
 
   /** Is this IPC message from the top frame of this window's chrome UI? */
@@ -474,51 +492,6 @@ export class BrowserWindowController {
     return engineSuggestions(req.text, searchEngine, (url, init) => net.fetch(url, init))
   }
 
-  /** The "≡" menu. Native, so it can draw over the page. */
-  appMenu(): void {
-    const item = (label: string, accelerator: string, c: Command) => ({
-      label,
-      accelerator,
-      registerAccelerator: false,
-      click: () => this.runCommand(c),
-    })
-    const { next } = this.deps.engine()
-    Menu.buildFromTemplate([
-      ...(next
-        ? [
-            {
-              label: 'Security update available…',
-              click: () => this.runCommand({ type: 'openPage', url: 'boogle://settings' }),
-            },
-            { type: 'separator' as const },
-          ]
-        : []),
-      item('New tab', 'Ctrl+T', { type: 'newTab' }),
-      item('New window', 'Ctrl+N', { type: 'newWindow' }),
-      item('New private window', 'Ctrl+Shift+N', { type: 'newPrivateWindow' }),
-      { type: 'separator' },
-      item('History', 'Ctrl+H', { type: 'openPage', url: 'boogle://history' }),
-      item('Bookmarks', 'Ctrl+Shift+O', { type: 'openPage', url: 'boogle://bookmarks' }),
-      item('Show or hide bookmarks bar', 'Ctrl+Shift+B', { type: 'bookmarksBar' }),
-      item('Compact mode on or off', 'Ctrl+Alt+C', { type: 'compact' }),
-      { type: 'separator' },
-      item('Reader mode', 'Ctrl+Alt+R', { type: 'reader' }),
-      item('Picture in picture', 'Ctrl+Shift+P', { type: 'pip' }),
-      item('Print…', 'Ctrl+P', { type: 'print' }),
-      { label: 'Save page as PDF…', click: () => this.runCommand({ type: 'savePdf' }) },
-      { type: 'separator' },
-      item('Cookies and browsing data', 'Ctrl+Shift+Delete', {
-        type: 'openPage',
-        url: 'boogle://privacy',
-      }),
-      {
-        label: 'Extensions',
-        click: () => this.runCommand({ type: 'openPage', url: 'boogle://extensions' }),
-      },
-      item('Settings', 'Ctrl+,', { type: 'openPage', url: 'boogle://settings' }),
-    ]).popup({ window: this.win })
-  }
-
   find(a: FindAction): void {
     if (a.type === 'find') this.tabs.find(a.text, a.forward, a.next)
     else {
@@ -576,6 +549,8 @@ export class BrowserWindowController {
         break
       case 'focusOmnibox':
         this.chrome.webContents.focus()
+        // First, or the address bar would start from the address of the tab before this one.
+        this.send(Channel.tabsState, this.tabs.state())
         this.send(Channel.focusOmnibox)
         break
       case 'find':
@@ -614,6 +589,13 @@ export class BrowserWindowController {
         break
       case 'savePdf':
         if (tabs.active) void savePdf(tabs.active.wc, this.win)
+        break
+      case 'downloads':
+        this.chrome.webContents.focus()
+        this.send(Channel.downloadsOpen)
+        break
+      case 'quit':
+        app.quit()
         break
       case 'openPage':
         tabs.create(c.url)

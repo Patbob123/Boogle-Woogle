@@ -1,3 +1,5 @@
+import type { MenuCommand } from '@boogle/protocol'
+
 /** Keyboard shortcuts (Chromium's standard set). Pure, so it can be tested without Electron. */
 export type Command =
   | { type: 'newTab' }
@@ -22,6 +24,36 @@ export type Command =
   | { type: 'pip' }
   | { type: 'print' }
   | { type: 'savePdf' }
+  | { type: 'downloads' }
+  | { type: 'quit' }
+
+const page = (path: string): Command => ({ type: 'openPage', url: `boogle://${path}` })
+
+/** The commands behind the items of the "≡" menu. */
+export const MENU: Record<MenuCommand, Command> = {
+  newTab: { type: 'newTab' },
+  newWindow: { type: 'newWindow' },
+  newPrivateWindow: { type: 'newPrivateWindow' },
+  history: page('history'),
+  bookmarks: page('bookmarks'),
+  downloads: { type: 'downloads' },
+  extensions: page('extensions'),
+  privacy: page('privacy'),
+  zoomIn: { type: 'zoom', action: 'in' },
+  zoomOut: { type: 'zoom', action: 'out' },
+  zoomReset: { type: 'zoom', action: 'reset' },
+  fullscreen: { type: 'fullscreen' },
+  print: { type: 'print' },
+  savePdf: { type: 'savePdf' },
+  find: { type: 'find' },
+  reader: { type: 'reader' },
+  pip: { type: 'pip' },
+  bookmarksBar: { type: 'bookmarksBar' },
+  compact: { type: 'compact' },
+  settings: page('settings'),
+  about: page('settings/about'),
+  quit: { type: 'quit' },
+}
 
 export interface KeyInput {
   type: string
@@ -51,6 +83,7 @@ export function shortcutFor(i: KeyInput): Command | null {
     if (key === 'o' && i.shift) return { type: 'openPage', url: 'boogle://bookmarks' }
     if (key === ',') return { type: 'openPage', url: 'boogle://settings' }
     if (key === 'f' && !i.shift) return { type: 'find' }
+    if (key === 'j' && !i.shift) return { type: 'downloads' }
     if (key === 'n') return { type: i.shift ? 'newPrivateWindow' : 'newWindow' }
     if (key === 'Delete' && i.shift) return { type: 'openPage', url: 'boogle://privacy' }
     if (key === '=' || key === '+') return { type: 'zoom', action: 'in' }

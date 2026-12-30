@@ -114,13 +114,17 @@ function submit(e: SubmitEvent) {
     disabled={shown.kind !== 'secure' && shown.kind !== 'insecure'}
     onclick={(e) => {
       e.stopPropagation()
+      ui.siteAt = e.currentTarget.getBoundingClientRect().left - 8
       ui.popover = ui.popover === 'siteinfo' ? null : 'siteinfo'
     }}
   >
-    {#if shown.kind === 'secure'}
-      <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Secure"><title>The connection is encrypted</title><path d="M5 7V5a3 3 0 0 1 6 0v2h1v7H4V7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z" fill="currentColor" /></svg>
-    {:else if shown.kind === 'insecure'}
-      Not secure
+    {#if shown.kind === 'secure' || shown.kind === 'insecure'}
+      <!-- Two sliders, whose knobs trade places on hover and while the popover is open. -->
+      <svg class="tune" class:open={ui.popover === 'siteinfo'} viewBox="2 2 12 12" width="14" height="14" aria-hidden="true">
+        <path d="M-12 5.2H4.2M7.8 5.2H28M6 7a1.8 1.8 0 1 1 0-3.6A1.8 1.8 0 0 1 6 7z" />
+        <path d="M-12 10.8H8.2M11.8 10.8H28M10 12.6A1.8 1.8 0 1 1 10 9a1.8 1.8 0 0 1 0 3.6z" />
+      </svg>
+      {#if shown.kind === 'insecure'}Not secure{/if}
     {:else}
       <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Search"><path d="M7 2a5 5 0 1 0 3 9l3.3 3.3 1-1L11 10A5 5 0 0 0 7 2zm0 1.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7z" fill="currentColor" /></svg>
     {/if}
@@ -264,6 +268,37 @@ function submit(e: SubmitEvent) {
     color: var(--text-muted);
     font-size: 11px;
     white-space: nowrap;
+  }
+  .status:enabled {
+    gap: 6px;
+    margin-left: -8px;
+    padding: 4px 6px;
+    border-radius: var(--radius-pill);
+  }
+  .status:enabled:is(:hover, :focus-visible) {
+    background: var(--surface-hover);
+    outline: none;
+  }
+  .tune {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+  }
+  .tune path {
+    transition: transform 0.28s cubic-bezier(0.3, 1.5, 0.6, 1);
+  }
+  .status:hover .tune path:first-child,
+  .tune.open path:first-child {
+    transform: translateX(4px);
+  }
+  .status:hover .tune path:last-child,
+  .tune.open path:last-child {
+    transform: translateX(-4px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tune path {
+      transition: none;
+    }
   }
   .status.warn {
     color: var(--warn);

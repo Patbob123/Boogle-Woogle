@@ -2,6 +2,7 @@
 import type { DownloadInfo } from '@boogle/protocol'
 import { formatBytes } from './format'
 import Icon from './Icon.svelte'
+import { pop } from './motion'
 import { ui } from './ui.svelte'
 
 let { list }: { list: DownloadInfo[] } = $props()
@@ -32,7 +33,8 @@ function status(d: DownloadInfo): string {
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="pop" onclick={(e) => e.stopPropagation()}>
+  <div class="pop" in:pop onclick={(e) => e.stopPropagation()}>
+    {#if !list.length}<div class="none">No downloads yet.</div>{/if}
     {#each list as d (d.id)}
       <div class="row">
         <div class="info">
@@ -53,7 +55,7 @@ function status(d: DownloadInfo): string {
         {/if}
       </div>
     {/each}
-    <button class="clear" onclick={() => act({ type: 'clear', id: 0 })}>Clear finished</button>
+    {#if list.length}<button class="clear" onclick={() => act({ type: 'clear', id: 0 })}>Clear finished</button>{/if}
   </div>
 {/if}
 
@@ -79,6 +81,7 @@ function status(d: DownloadInfo): string {
     top: 72px;
     right: 12px;
     z-index: 10;
+    transform-origin: calc(100% - 48px) 0;
     width: 320px;
     max-height: 60vh;
     overflow: auto;
@@ -87,6 +90,10 @@ function status(d: DownloadInfo): string {
     border-radius: var(--radius-card);
     background: var(--tint-solid);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .none {
+    padding: 6px;
+    color: var(--text-muted);
   }
   .row {
     display: flex;

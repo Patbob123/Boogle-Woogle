@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { FiltersEngine } from '@ghostery/adblocker'
 import {
   type ElectronApplication,
@@ -320,15 +321,12 @@ test('reader mode, saving a page as PDF, and viewing one', async () => {
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath })
     }, file)
-    await app.evaluate(({ Menu }) => {
-      const build = Menu.buildFromTemplate
-      Menu.buildFromTemplate = (template) => {
-        const menu = build(template)
-        menu.popup = () => menu.items.find((i) => i.label.startsWith('Save page as PDF'))?.click()
-        return menu
-      }
-    })
-    await ui.getByLabel('Menu', { exact: true }).click()
+    // It closes when its window loses focus, which parallel test windows cause.
+    await expect(async () => {
+      if (!(await ui.getByRole('menu').isVisible()))
+        await ui.getByLabel('Menu', { exact: true }).click()
+      await ui.getByRole('menuitem', { name: 'Save page as PDF' }).click({ timeout: 500 })
+    }).toPass({ timeout: 10_000 })
     await expect
       .poll(() => existsSync(file) && readFileSync(file).toString('latin1', 0, 5))
       .toBe('%PDF-')
@@ -505,18 +503,17 @@ test('history is recorded and removable, settings persist @relaunch', async () =
     await history.getByRole('button', { name: 'Remove' }).click()
     await expect(history.getByText('Nothing here yet.')).toBeVisible()
 
-    await go(ui, 'boogle://settings')
+    await go(ui, 'boogle://settings/search')
     const settings = await pageAt(app, 'boogle://settings')
-    await settings.locator('select[name=searchEngine]').selectOption('brave')
-    await settings.getByRole('button', { name: 'Save' }).click()
-    await expect(settings.locator('select[name=searchEngine]')).toHaveValue('brave')
+    await settings.locator('#searchEngine select').selectOption('brave')
+    await expect(settings.locator('#searchEngine select')).toHaveValue('brave')
 
     await quit(app)
     app = await launch(home)
     ui = await chromeUi(app)
-    await go(ui, 'boogle://settings')
+    await go(ui, 'boogle://settings/search')
     const again = await pageAt(app, 'boogle://settings')
-    await expect(again.locator('select[name=searchEngine]')).toHaveValue('brave')
+    await expect(again.locator('#searchEngine select')).toHaveValue('brave')
   } finally {
     await quit(app)
     server.close()
@@ -693,11 +690,10 @@ test('omnibox suggests pages from history', async () => {
   try {
     const ui = await chromeUi(app)
     // Keep the test offline: no search-engine suggestions.
-    await go(ui, 'boogle://settings')
+    await go(ui, 'boogle://settings/search')
     const settings = await pageAt(app, 'boogle://settings')
-    await settings.getByLabel(/suggestions from the search engine/).uncheck()
-    await settings.getByRole('button', { name: 'Save' }).click()
-    await expect(settings.getByLabel(/suggestions from the search engine/)).not.toBeChecked()
+    await settings.getByLabel(/Show search suggestions/).uncheck()
+    await expect(settings.getByLabel(/Show search suggestions/)).not.toBeChecked()
 
     await go(ui, `http://127.0.0.1:${port}/notes`)
     await expect(ui.getByRole('tab').first()).toContainText('Zanzibar notes')
@@ -791,8 +787,8 @@ test('a permission request waits for an answer, is remembered and can be reset',
     await expect(prompt).toHaveCount(0)
 
     await siteInfo(ui, 'Notifications: blocked')
-    await ui.getByRole('button', { name: 'Reset' }).click()
-    await expect(ui.getByText('No permissions granted or blocked.')).toBeVisible()
+    await ui.getByRole('button', { name: 'Reset Notifications' }).click()
+    await expect(ui.getByText('Notifications: blocked')).toHaveCount(0)
     await ui.keyboard.press('Escape')
 
     await ui.getByLabel('Reload').click()
@@ -898,7 +894,7 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await expect(ui.getByText('1 blocked')).toBeVisible()
 
     await siteInfo(ui, 'Ads and trackers blocked: 1')
-    await ui.getByRole('button', { name: 'Turn off here' }).click()
+    await ui.getByLabel('Block ads here').click()
     await expect(ui.getByRole('tab').first()).toContainText('ad ran')
     await expect(ui.getByText('1 blocked')).toHaveCount(0)
     await expect(ui.getByText('Ads allowed')).toBeVisible()
@@ -917,7 +913,7 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
     await go(ui, site)
     await expect(ui.getByRole('tab').first()).toContainText('ad ran')
     await siteInfo(ui, 'Ad blocking is off for this site')
-    await ui.getByRole('button', { name: 'Turn on' }).click()
+    await ui.getByLabel('Block ads here').click()
     await expect(ui.getByText('1 blocked')).toBeVisible()
     page = await pageAt(app, site)
     await expect(page.getByText('promo')).toBeHidden()
@@ -1044,7 +1040,10 @@ test('colours follow the theme file while running, and the settings', async () =
   try {
     const ui = await chromeUi(app)
     const colour = (p: Page, name: string) =>
-      p.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n), name)
+      p
+        .evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n), name)
+        // The settings page loads again after each change; the polls below then ask again.
+        .catch(() => '')
     await expect.poll(() => colour(ui, '--accent')).toBe('#11aa22')
     const newtab = await pageAt(app, 'boogle://newtab')
     expect(await colour(newtab, '--accent')).toBe('#11aa22')
@@ -1053,10 +1052,9 @@ test('colours follow the theme file while running, and the settings', async () =
     await expect.poll(() => colour(ui, '--accent')).toBe('#cc3300')
     await expect.poll(() => colour(newtab, '--accent')).toBe('#cc3300')
 
-    await go(ui, 'boogle://settings')
+    await go(ui, 'boogle://settings/appearance')
     const settings = await pageAt(app, 'boogle://settings')
-    await settings.locator('select[name=theme]').selectOption('light')
-    await settings.getByRole('button', { name: 'Save' }).click()
+    await settings.locator('#theme select').selectOption('light')
     await expect.poll(() => colour(ui, '--text')).toBe('#2b1b38')
     await expect.poll(() => colour(settings, '--text')).toBe('#2b1b38')
     await expect
@@ -1466,17 +1464,249 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
     await expect.poll(async () => (await log()).at(-1)).toBe(`opened ${join(home, 'setup.sh')}`)
 
     // The settings page says how things stand, and the warning can be turned off.
-    await go(ui, 'boogle://settings')
+    await go(ui, 'boogle://settings/privacy')
     const settings = await pageAt(app, 'boogle://settings')
-    await expect(settings.getByText('Browser engine: Electron')).toBeVisible()
-    await expect(settings.locator('input[name=warnDangerous]')).toBeChecked()
-    await settings.locator('input[name=httpsOnly]').uncheck()
-    await settings.getByRole('button', { name: 'Save' }).click()
-    await expect(settings.locator('input[name=httpsOnly]')).not.toBeChecked()
+    await expect(settings.locator('#warnDangerous input')).toBeChecked()
+    await settings.locator('#httpsOnly input').uncheck()
+    await expect(settings.locator('#httpsOnly input')).not.toBeChecked()
     await go(ui, `http://other.example:${port}/`)
     await expect.poll(() => asked.some((a) => a.startsWith('other.example'))).toBe(true)
   } finally {
     await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('the menu, settings in sections with a search, and importing from Brave', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const brave = join(home, '.config', 'BraveSoftware', 'Brave-Browser')
+  mkdirSync(join(brave, 'Default'), { recursive: true })
+  const json = (name: string, v: unknown) => writeFileSync(join(brave, name), JSON.stringify(v))
+  json('Local State', { profile: { info_cache: { Default: { name: 'Me' } } } })
+  json('Default/Bookmarks', {
+    roots: {
+      bookmark_bar: {
+        children: [
+          { type: 'url', name: 'From Brave', url: 'https://a.example/' },
+          {
+            type: 'folder',
+            name: 'Work',
+            children: [{ type: 'url', name: 'B', url: 'https://b.example/' }],
+          },
+        ],
+      },
+    },
+  })
+  json('Default/Preferences', {
+    default_search_provider_data: { template_url_data: { url: '{google:baseURL}search?q=' } },
+  })
+  const history = new DatabaseSync(join(brave, 'Default', 'History'))
+  history.exec(`CREATE TABLE urls (id INTEGER PRIMARY KEY, url, title, hidden);
+    CREATE TABLE visits (id INTEGER PRIMARY KEY, url, visit_time, transition);
+    INSERT INTO urls VALUES (1, 'https://a.example/', 'Seen in Brave', 0);
+    INSERT INTO visits VALUES (1, 1, ${BigInt(Date.now() + 11_644_473_600_000) * 1000n}, 1)`)
+  history.close()
+
+  const app = await launch(home)
+  // For looking at: BOOGLE_SHOTS=folder pnpm test:e2e -g "the menu"
+  const shot = async (page: Page, name: string) => {
+    const dir = process.env.BOOGLE_SHOTS
+    if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+  }
+  try {
+    const ui = await chromeUi(app)
+    // It closes when its window loses focus, which parallel test windows cause.
+    const menu = (item: string) =>
+      expect(async () => {
+        if (!(await ui.getByRole('menu').isVisible())) await ui.getByLabel('Menu').click()
+        await ui.getByRole('menuitem', { name: item }).click({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    await expect(async () => {
+      if (!(await ui.getByRole('menu').isVisible())) await ui.getByLabel('Menu').click()
+      await ui.getByLabel('Zoom in').click({ timeout: 500 })
+      await expect(ui.getByTitle('Back to 100%')).not.toHaveText('100%', { timeout: 500 })
+    }).toPass({ timeout: 10_000 })
+    await ui.getByTitle('Back to 100%').click()
+    await expect(ui.getByTitle('Back to 100%')).toHaveText('100%')
+    await shot(ui, 'menu')
+    await menu('Downloads')
+    await expect(ui.getByText('No downloads yet.')).toBeVisible()
+
+    await menu('Settings')
+    const settings = await pageAt(app, 'boogle://settings')
+    await expect(settings.getByRole('heading', { name: 'Get started' })).toBeVisible()
+    await expect(settings.locator('#compact')).toBeHidden()
+    await shot(settings, 'settings')
+    await settings.getByRole('link', { name: 'Appearance' }).click()
+    await expect(settings.locator('#compact')).toBeVisible()
+    await expect(settings.locator('#searchEngine')).toBeHidden()
+    await shot(settings, 'appearance')
+
+    // The search looks through every section, and a change made from there keeps it.
+    const box = settings.getByLabel('Search settings')
+    await box.fill('duck')
+    await expect(settings.locator('#searchEngine')).toBeVisible()
+    await expect(settings.locator('#compact')).toBeHidden()
+    await settings.locator('#searchEngine select').selectOption('bing')
+    await expect.poll(() => settings.url()).toContain('?q=duck#searchEngine')
+    await expect(settings.locator('#searchEngine select')).toHaveValue('bing')
+    await expect(box).toHaveValue('duck')
+    await shot(settings, 'search')
+    await box.fill('zzz')
+    await expect(settings.getByText('No settings match.')).toBeVisible()
+    await box.fill('')
+    await expect(settings.locator('#compact')).toBeVisible()
+
+    await settings.getByRole('link', { name: 'Get started' }).click()
+    await settings.getByRole('link', { name: 'Import bookmarks and settings' }).click()
+    await settings.getByRole('button', { name: 'Import' }).click()
+    await expect(settings.getByRole('status')).toContainText(
+      '2 new bookmarks, 1 new visit in the history, search engine: Google',
+    )
+    await shot(settings, 'import')
+    await expect(ui.getByText('From Brave')).toBeVisible()
+    await settings.getByRole('button', { name: 'Import' }).click()
+    await expect(settings.getByRole('status')).toContainText('0 new bookmarks')
+    await go(ui, 'boogle://history')
+    await expect((await pageAt(app, 'boogle://history')).getByText('Seen in Brave')).toBeVisible()
+  } finally {
+    await quit(app)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('the site popover, permissions in the settings, and tabs up to the top edge', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'a=1; Max-Age=999' })
+    res.end(
+      '<title>page</title><script>addEventListener("click", () => Notification.requestPermission().then(r => document.title = r))</script>hello',
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const app = await launch(home)
+  const shot = async (page: Page, name: string) => {
+    const dir = process.env.BOOGLE_SHOTS
+    if (dir) await page.screenshot({ path: join(dir, `${name}.png`) })
+  }
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    await go(ui, `${site}/`)
+    await expect(tabs.first()).toContainText('page')
+    const page = await pageAt(app, site)
+    await page.getByText('hello').click()
+    await ui.getByRole('alertdialog').getByRole('button', { name: 'Allow' }).click()
+    await expect(tabs.first()).toContainText('granted')
+
+    await siteInfo(ui, 'Notifications: allowed')
+    await ui.waitForTimeout(500)
+    await shot(ui, 'site')
+    await ui.getByText('Cookies and site data').click()
+    await expect(ui.getByText('This site can read 1 cookie.')).toBeVisible()
+    await ui.getByLabel('Back to site information').click()
+    await ui.getByLabel('Notifications', { exact: true }).click()
+    await expect(ui.getByText('Notifications: blocked')).toBeVisible()
+    // Everything can be set right there, without leaving the tab.
+    await ui.getByText('Site settings').click()
+    const choice = (kind: string, answer: string) =>
+      ui.getByRole('radiogroup', { name: kind }).getByRole('radio', { name: answer })
+    await expect(choice('Notifications', 'Block')).toBeChecked()
+    await expect(choice('Microphone', 'Ask')).toBeChecked()
+    await choice('Microphone', 'Allow').click()
+    await expect(choice('Microphone', 'Allow')).toBeChecked()
+    await expect(ui.getByText('Reload the page to use this')).toBeVisible()
+    await ui.waitForTimeout(500)
+    await shot(ui, 'site-settings')
+    await choice('Microphone', 'Ask').click()
+    await expect(choice('Microphone', 'Ask')).toBeChecked()
+    await ui.getByText('Open in Settings').click()
+
+    const settings = await pageAt(app, 'boogle://settings/permissions')
+    const answer = (label: string) => settings.getByLabel(new RegExp(`^${label} for`))
+    await expect(answer('Notifications')).toHaveValue('block')
+    await expect(answer('Camera')).toHaveValue('ask')
+    await answer('Camera').selectOption('allow')
+    await expect(answer('Camera')).toHaveValue('allow')
+    await shot(settings, 'site-permissions')
+    await settings.getByText('All sites').click()
+    await expect(answer('Camera')).toHaveValue('allow')
+    await expect(answer('Microphone')).toHaveCount(0)
+    await shot(settings, 'all-permissions')
+    await answer('Camera').selectOption('ask')
+    await expect(answer('Camera')).toHaveCount(0)
+
+    // Deleting the site's data deletes its cookie; the reload then brings a new one.
+    await tabs.first().click()
+    const cookies = () =>
+      app.evaluate(async ({ session }) =>
+        (await session.defaultSession.cookies.get({})).map((c) => c.expirationDate),
+      )
+    const before = await cookies()
+    await ui.waitForTimeout(1100)
+    await expect(async () => {
+      if (!(await ui.getByText('Cookies and site data').isVisible()))
+        await ui.getByLabel('Site information').click()
+      await ui.getByText('Cookies and site data').click({ timeout: 500 })
+      await ui.getByText('Delete and reload').click({ timeout: 500 })
+    }).toPass({ timeout: 10_000 })
+    await expect.poll(async () => (await cookies())[0] ?? 0).toBeGreaterThan(before[0] ?? 0)
+
+    // The tabs reach the window's top edge and each other, and a middle click there closes one.
+    await ui.getByLabel('New tab').click()
+    await expect(tabs).toHaveCount(3)
+    await expect(ui.getByPlaceholder('Search or enter address')).toHaveValue('')
+    await ui.waitForTimeout(400)
+    await shot(ui, 'tabs')
+    const boxes = await tabs.evaluateAll((all) =>
+      all.map((t) => t.getBoundingClientRect().toJSON()),
+    )
+    expect(boxes[0].top).toBe(0)
+    expect(boxes[1].left).toBeCloseTo(boxes[0].right, 1)
+    const at = (x: number) =>
+      ui.evaluate((v) => !!document.elementFromPoint(v, 0)?.closest('[role=tab]'), x)
+    for (let x = boxes[0].left + 1; x < boxes[2].right; x += 7) expect(await at(x)).toBe(true)
+    await ui.mouse.click(boxes[1].left + 60, 0, { button: 'middle' })
+    await expect(tabs).toHaveCount(2)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a boogle that hung while quitting is ended, so pages keep their storage', async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(
+      '<title>-</title><script>try { localStorage.x = 1; document.title = "stored" } catch { document.title = "no storage" }</script>',
+    )
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const old = await launch(home)
+  // Playwright forgets the process once it has ended.
+  const oldProcess = old.process()
+  try {
+    const oldUi = await chromeUi(old)
+    await go(oldUi, site)
+    await expect(oldUi.getByRole('tab').first()).toContainText('stored')
+    // How a hung one looks: it lets others start, but still has the databases locked.
+    await old.evaluate(({ app }) => app.releaseSingleInstanceLock())
+    const app = await launch(home)
+    try {
+      expect(oldProcess.signalCode).toBe('SIGKILL')
+      const ui = await chromeUi(app)
+      await go(ui, site)
+      await expect(ui.getByRole('tab').first()).toContainText('stored')
+    } finally {
+      await quit(app)
+    }
+  } finally {
+    oldProcess.kill('SIGKILL')
     server.close()
     rmSync(home, { recursive: true, force: true })
   }

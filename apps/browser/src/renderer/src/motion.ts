@@ -1,12 +1,21 @@
-import { cubicOut } from 'svelte/easing'
+import { backOut, cubicOut } from 'svelte/easing'
 import type { TransitionConfig } from 'svelte/transition'
 
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 export const duration = (ms: number): number => (calm.matches ? 0 : ms)
 
+/** A popover springs open from its `transform-origin`. */
+export function pop(_node: Element): TransitionConfig {
+  return {
+    duration: duration(190),
+    easing: backOut,
+    css: (t) => `opacity:${Math.min(1, t * 1.5)};transform:scale(${0.88 + 0.12 * t})`,
+  }
+}
+
 const size = (t: number, width: number) =>
-  `max-width:${t * width}px;min-width:0;padding-inline:${t * 11}px ${t * 8}px;opacity:${t};overflow:hidden`
+  `max-width:${t * width}px;min-width:0;padding-inline:${t * 13}px ${t * 10}px;opacity:${t};overflow:hidden`
 
 /** A tab grows out of nothing when it opens. `skip` is for the tabs a window starts with. */
 export function grow(node: Element, { skip }: { skip: boolean }): TransitionConfig {

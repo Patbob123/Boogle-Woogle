@@ -1,4 +1,4 @@
-import type { Db } from './db'
+import { type Db, transaction } from './db'
 import { matchWords } from './history'
 
 export interface Bookmark {
@@ -173,14 +173,33 @@ export class BookmarkStore {
         } else walk(n.children, this.insert(n.title, null, parent))
       }
     }
-    this.db.exec('BEGIN')
-    try {
-      walk(nodes, this.insert(folder, null, null))
-      this.db.exec('COMMIT')
-    } catch (e) {
-      this.db.exec('ROLLBACK')
-      throw e
+    transaction(this.db, () => walk(nodes, this.insert(folder, null, null)))
+    this.onChange()
+    return count
+  }
+
+  /**
+   * Adds a tree to the bar. Folders that are there already get what they lack, and bookmarks that
+   * are in the same place already are left out, so importing twice changes nothing.
+   */
+  merge(nodes: ImportNode[]): number {
+    let count = 0
+    const walk = (list: ImportNode[], parent: number | null) => {
+      const here = this.children(parent)
+      const urls = new Set(here.map((b) => b.url))
+      for (const n of list) {
+        if ('url' in n) {
+          if (urls.has(n.url)) continue
+          urls.add(n.url)
+          this.insert(n.title, n.url, parent)
+          count++
+        } else {
+          const known = here.find((b) => b.url === null && b.title === n.title)
+          walk(n.children, known?.id ?? this.insert(n.title, null, parent))
+        }
+      }
     }
+    transaction(this.db, () => walk(nodes, null))
     this.onChange()
     return count
   }

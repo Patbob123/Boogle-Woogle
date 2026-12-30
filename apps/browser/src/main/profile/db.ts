@@ -49,3 +49,15 @@ export function openDb(file: string): Db {
   }
   return db
 }
+
+/** All of it or, if something goes wrong, none. */
+export function transaction(db: Db, run: () => void): void {
+  db.exec('BEGIN')
+  try {
+    run()
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}

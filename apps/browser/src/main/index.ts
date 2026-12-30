@@ -7,11 +7,11 @@ import {
   FindAction,
   HistoryDirection,
   HistoryGo,
+  MenuCommand,
   NavAction,
   NavigateRequest,
   PermissionAnswer,
-  SiteAdblock,
-  SitePermissionReset,
+  SiteAction,
   SuggestRequest,
   TabAction,
   WindowControl,
@@ -34,6 +34,7 @@ import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
 import { handleInternalScheme, registerInternalScheme } from './internal-pages'
 import { type Launch, parseLaunch } from './launch'
+import { clearLeftover } from './leftover'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
 import { buildEngine } from './net/adblock-build'
 import { BlockStats } from './net/block-stats'
@@ -46,6 +47,7 @@ import { openDb } from './profile/db'
 import { FaviconStore } from './profile/favicons'
 import { type SavedWindow, SessionStore } from './profile/session'
 import { ArticleStore } from './reader/reader'
+import { MENU } from './tabs/shortcuts'
 import { ZoomStore } from './tabs/zoom'
 import { ThemeSource } from './theme'
 import { NEWTAB_URL, resolveInput } from './url'
@@ -313,12 +315,11 @@ handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
 handle(Channel.bookmarkPage, z.undefined(), (w) => w.bookmarkPage())
 handle(Channel.bookmarkAction, BookmarkAction, (w, a) => w.bookmarkAction(a))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
-handle(Channel.sitePermissionReset, SitePermissionReset, (w, req) => w.resetSitePermission(req))
 handle(Channel.extensionClick, ExtensionClick, (w, c) => w.clickExtension(c))
 handle(Channel.storeAdd, z.undefined(), (w) => w.addStoreExtension())
-handle(Channel.siteAdblock, SiteAdblock, (w, req) => w.setSiteAdblock(req))
+handle(Channel.siteAction, SiteAction, (w, a) => void w.siteAction(a))
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
-handle(Channel.appMenu, z.undefined(), (w) => w.appMenu())
+handle(Channel.menuCommand, MenuCommand, (w, c) => w.runCommand(MENU[c]))
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))
 handle(Channel.windowControl, WindowControl, (w, action) => {
   if (action === 'minimize') w.win.minimize()
@@ -339,7 +340,8 @@ ipcMain.handle(Channel.suggest, (event, payload: unknown) => {
 })
 
 // One boogle per profile: two would overwrite each other's session. A second launch opens a window.
-if (!app.requestSingleInstanceLock()) app.exit()
+if (app.requestSingleInstanceLock()) clearLeftover(app.getPath('userData'))
+else app.exit()
 // A link from another program goes to the window that was used last.
 let started = false
 const waiting: Launch[] = []

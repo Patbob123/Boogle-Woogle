@@ -153,10 +153,14 @@ function item(fn: () => void) {
 {/if}
 
 <style>
+  /*
+   * Tabs are as high as the bar and touch each other; what shows of them is drawn inset (.pill and
+   * ::before). So with the mouse against the top of the screen, you are always on one.
+   */
   .strip {
+    --shape: 6px 2px;
     display: flex;
-    align-items: center;
-    gap: 4px;
+    align-self: stretch;
     min-width: 0;
     flex: 1;
     /* However many tabs there are, some bar stays free to drag the window by. */
@@ -165,49 +169,63 @@ function item(fn: () => void) {
   .tab,
   .tile,
   .new {
-    height: 28px;
+    position: relative;
+    height: 100%;
     border: 0;
-    border-radius: var(--radius-pill);
     background: none;
     color: var(--text-muted);
     font: inherit;
     cursor: default;
     -webkit-app-region: no-drag;
-    transition: background 0.1s, color 0.1s;
-  }
-  .tab,
-  .tile {
-    position: relative;
+    transition: color 0.1s;
   }
   .tab {
     display: flex;
     align-items: center;
     gap: 7px;
-    flex: 0 1 200px;
-    min-width: 44px;
-    padding: 0 8px 0 11px;
+    flex: 0 1 204px;
+    min-width: 48px;
+    padding: 0 10px 0 13px;
   }
   .tile {
-    width: 28px;
+    width: 32px;
     flex: none;
     display: grid;
     place-items: center;
     padding: 0;
   }
-  .tab:hover,
-  .tile:hover,
-  .new:hover {
+  :is(.tab, .tile, .new)::before {
+    content: '';
+    position: absolute;
+    inset: var(--shape);
+    border-radius: var(--radius-pill);
+    transition: background 0.1s;
+  }
+  :is(.tab, .tile, .new):not(.active):hover::before {
     background: var(--surface);
   }
-  .tab.active,
-  .tile.active {
-    background: none;
+  .active {
     color: var(--text);
+  }
+  /* A line between two tabs, unless one of them has a shape of its own. */
+  .tab + :is(.tab, .new)::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 7px);
+    left: -0.5px;
+    width: 1px;
+    height: 14px;
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+    transition: opacity 0.1s;
+  }
+  .tab:is(.active, :hover) + :is(.tab, .new)::after,
+  :is(.tab, .new):is(.active, :hover)::after {
+    opacity: 0;
   }
   .pill {
     position: absolute;
-    inset: 0;
-    border-radius: inherit;
+    inset: var(--shape);
+    border-radius: var(--radius-pill);
     background: var(--surface-active);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
   }
@@ -283,7 +301,8 @@ function item(fn: () => void) {
     display: block;
   }
   .new {
-    width: 28px;
+    width: 32px;
+    padding: 0;
     flex: none;
     font-size: 17px;
   }

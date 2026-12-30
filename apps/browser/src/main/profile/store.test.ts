@@ -1,4 +1,4 @@
-import { PageAction } from '@boogle/protocol'
+import { settingPatch } from '@boogle/protocol'
 import { describe, expect, it } from 'vitest'
 import { openDb } from './db'
 import { HistoryStore } from './history'
@@ -64,17 +64,18 @@ describe('settings', () => {
   })
 
   it('only takes the sleep times on offer', () => {
-    const save = (sleepAfter: string) =>
-      PageAction.safeParse({
-        action: 'settings.save',
-        searchEngine: 'brave',
-        sleepAfter,
-        windowOpacity: '55',
-        theme: 'desktop',
-      })
-    expect(save('30').data).toMatchObject({ sleepAfter: 30 })
-    expect(save('0').data).toMatchObject({ sleepAfter: 0 })
-    expect(save('7').success).toBe(false)
+    expect(settingPatch('sleepAfter', '30')).toEqual({ sleepAfter: 30 })
+    expect(settingPatch('sleepAfter', '0')).toEqual({ sleepAfter: 0 })
+    expect(settingPatch('sleepAfter', '7')).toBeNull()
+    expect(settingPatch('sleepAfter', undefined)).toBeNull()
+  })
+
+  it('reads switches and choices from a form', () => {
+    expect(settingPatch('blockAds', 'on')).toEqual({ blockAds: true })
+    expect(settingPatch('blockAds', undefined)).toEqual({ blockAds: false })
+    expect(settingPatch('theme', 'light')).toEqual({ theme: 'light' })
+    expect(settingPatch('theme', 'pink')).toBeNull()
+    expect(settingPatch('searchEngine', undefined)).toBeNull()
   })
 
   it('falls back per key when a stored value is invalid', () => {

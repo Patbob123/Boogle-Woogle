@@ -75,18 +75,50 @@ async function evaluate<T>(target: Target, expression: string): Promise<T> {
   }
 }
 
-/** Wall-clock time of a page's first contentful paint, waiting for it if it hasn't happened yet. */
+/**
+ * Chromium sometimes draws a page and never records its first paint (seen in up to half of the starts on a busy
+ * machine; screenshots showed complete pages). There is no time to read then, so the measurement is repeated.
+ */
+class Unrecorded extends Error {}
+const MAX_UNRECORDED = 15
+let unrecorded = 0
+
+/** Wall-clock time of a page's first contentful paint, waiting up to 4 s for it if it hasn't happened yet. */
 const PAINTED_AT = `new Promise((done) => {
+  setTimeout(() => done(null), 4000)
   new PerformanceObserver((list, o) => {
     const e = list.getEntriesByName('first-contentful-paint')[0]
     if (e) { o.disconnect(); done(performance.timeOrigin + e.startTime) }
   }).observe({ type: 'paint', buffered: true })
 })`
 
+const DRAWN = `new Promise((done) => {
+  const loaded = performance.getEntriesByType('navigation')[0]?.loadEventEnd
+  if (!loaded || loaded > ${BUDGET.coldStart} || performance.getEntriesByType('paint').length) return done(false)
+  setTimeout(() => done(false), 1000)
+  requestAnimationFrame(() => done(true))
+})`
+
+/** Runs a measurement again for as long as its paint goes unrecorded. */
+async function recorded<T>(measure: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      return await measure()
+    } catch (e) {
+      if (!(e instanceof Unrecorded) || ++unrecorded > MAX_UNRECORDED) throw e
+    }
+  }
+}
+
 async function paintedAt(target: Target): Promise<number> {
   for (;;) {
     try {
-      return await evaluate<number>(target, PAINTED_AT)
+      const at = await evaluate<number | null>(target, PAINTED_AT)
+      if (at !== null) return at
+      // Only a page that was loaded in time and still produces frames counts as unrecorded, not a slow or stuck one.
+      const drawn = await evaluate<boolean>(target, DRAWN)
+      if (drawn) throw new Unrecorded(target.url)
+      throw new Error(`${target.url} was never painted`)
     } catch (e) {
       // Asked while the view still held its initial empty document: ask the page that replaced it.
       if (!/context was destroyed|navigated or closed/i.test(String(e))) throw e
@@ -318,17 +350,17 @@ const loadBefore = await machineLoad()
 const desktop = await startDesktop()
 
 // The first start creates the profile and warms the disk cache; it isn't counted.
-await coldStart(home)
+await recorded(() => coldStart(home))
 const starts: number[] = []
-for (let i = 0; i < STARTS; i++) starts.push(await coldStart(home))
+for (let i = 0; i < STARTS; i++) starts.push(await recorded(() => coldStart(home)))
 
 const app = await Boogle.start(home)
 const tabs: number[] = []
 let cpu: number
 try {
-  await paintedAt(await app.newTabPage())
-  await wait(1000)
-  for (let i = 0; i < NEW_TABS; i++) tabs.push(await newTab(app))
+  await app.newTabPage()
+  await wait(2000)
+  for (let i = 0; i < NEW_TABS; i++) tabs.push(await recorded(() => newTab(app)))
   cpu = await idleCpu(app)
 } finally {
   await app.stop()
@@ -339,6 +371,7 @@ const results = [
   report('new tab', median(tabs), BUDGET.newTab, 'ms', tabs),
   report('idle main process', cpu, BUDGET.idleCpu, '%'),
 ]
+if (unrecorded) console.log(`Repeated ${unrecorded} times because Chromium recorded no paint.`)
 const load = Math.max(loadBefore, await machineLoad())
 if (load > BUSY)
   console.warn(
