@@ -1,15 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <title>Boogle Woogle</title>
 <defs>
-<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#150d24"/><stop offset=".6" stop-color="#3a1f55"/><stop offset="1" stop-color="#8a3d7e"/></linearGradient>
-<linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc86b"/><stop offset=".75" stop-color="#ff6ec7"/></linearGradient>
+<linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="0" y1="32" x2="0" y2="330"><stop offset="0" stop-color="#ffc86b"/><stop offset=".75" stop-color="#ff6ec7"/></linearGradient>
 <clipPath id="card"><rect x="24" y="24" width="464" height="464" rx="112"/></clipPath>
-<mask id="slits"><rect width="512" height="512" fill="#fff"/><path d="M96 262h320v10H96zM96 298h320v15H96zM96 338h320v20H96z" fill="#000"/></mask>
 </defs>
+<!-- Hair and scar in the colours of the new tab page's sun, on flat dark purple. No strokes -->
 <g clip-path="url(#card)">
-<rect width="512" height="512" fill="url(#sky)"/>
-<circle cx="256" cy="244" r="136" fill="url(#sun)" mask="url(#slits)"/>
-<path fill="#4a2768" d="M0 384C90 330 170 336 256 372S420 400 512 340V512H0Z"/>
-<path fill="#1f1233" d="M0 436C120 396 210 440 320 430S450 400 512 412V512H0Z"/>
+<rect width="512" height="512" fill="#1f1530"/>
+<g fill="url(#sun)" transform="translate(-91 12) scale(1.35)">
+<!-- Topknot and hair -->
+<path d="M220 104C214 80 188 76 179 54Q177 48 183 50C198 57 212 58 222 51L250 35Q256 31 262 35L290 51C300 58 314 57 329 50Q335 48 333 54C324 76 298 80 292 104Z"/>
+<path d="M256 92C186 92 143 134 143 200C143 232 149 258 157 278Q160 285 162 277C165 262 166 248 169 238Q175 236 175 230L173 204Q173 198 179 199Q256 211 333 199Q339 198 339 204L337 230Q337 236 343 238C346 248 347 262 350 277Q352 285 355 278C363 258 371 232 371 200C371 134 326 92 256 92Z"/>
+<!-- Scar -->
+<path d="M289 219Q307 218 322 215Q328 214 327 220C325 256 317 292 306 325Q303 332 300 325C296 312 287 302 287 288C287 276 292 270 290 258C288 246 283 238 284 225Q284 219 289 219Z"/>
+</g>
 </g>
 </svg>
