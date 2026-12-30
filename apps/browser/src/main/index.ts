@@ -23,6 +23,7 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   nativeTheme,
+  net,
   type Session,
   session,
   type WebContents,
@@ -36,7 +37,10 @@ import { type Launch, parseLaunch } from './launch'
 import { Adblock, AdblockStore, PageBlocker } from './net/adblock'
 import { buildEngine } from './net/adblock-build'
 import { BlockStats } from './net/block-stats'
+import { DangerList } from './net/danger-list'
+import { EngineUpdates } from './net/engine-update'
 import { attachPermissions, PermissionStore } from './net/permissions'
+import { SiteGuard } from './net/site-guard'
 import { openProfile, type Profile } from './profile'
 import { openDb } from './profile/db'
 import { FaviconStore } from './profile/favicons'
@@ -70,7 +74,9 @@ let downloads: DownloadManager
 let profile: Profile
 let saved: SessionStore
 let lists: Adblock
-let blocker: PageBlocker
+let danger: DangerList
+let filters: Filters
+let engine: EngineUpdates
 let extensions: ExtensionHost
 let theme: ThemeSource
 const articles = new ArticleStore()
@@ -81,8 +87,14 @@ function from(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindowController
   return undefined
 }
 
+/** What stands between a session's tabs and the network. */
+interface Filters {
+  blocker: PageBlocker
+  guard: SiteGuard
+}
+
 /** Everything a session needs before tabs may use it, private ones included. */
-function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
+function setUpSession(ses: Session, sessionProfile: Profile): Filters {
   // The user agent stays Electron's own, which names boogle and Electron. Don't disguise it as stock
   // Chrome: Google refused a sign-in from that, and accepted one from an Electron that said so.
   downloads.attach(ses)
@@ -100,19 +112,32 @@ function setUpSession(ses: Session, sessionProfile: Profile): PageBlocker {
       for (const w of windows) w.tabs.capturing(wc)
     },
   )
-  handleInternalScheme(ses, sessionProfile, session.defaultSession, extensions, articles, () =>
-    theme.get(),
+  handleInternalScheme(
+    ses,
+    sessionProfile,
+    session.defaultSession,
+    extensions,
+    articles,
+    () => theme.get(),
+    () => engine.get(),
   )
+  const guard = new SiteGuard({
+    danger,
+    httpsOnly: () => profile.settings.get().httpsOnly,
+    warnDangerous: () => profile.settings.get().warnDangerous,
+  })
+  guard.attach(ses)
   const pageBlocker = new PageBlocker(
     lists,
     sessionProfile.adblock,
     () => profile.settings.get().blockAds,
+    guard,
   )
   pageBlocker.attach(ses, (wc, page) => {
     sessionProfile.blocked.add()
     for (const w of windows) w.tabs.countBlocked(wc, page)
   })
-  return pageBlocker
+  return { blocker: pageBlocker, guard }
 }
 
 let privateCount = 0
@@ -122,7 +147,7 @@ function openWindow(
 ): BrowserWindowController {
   let partition: string | undefined
   let windowProfile = profile
-  let windowBlocker = blocker
+  let windowFilters = filters
   if (opts.private) {
     // No "persist:" prefix, so the partition only ever exists in memory.
     partition = `private-${++privateCount}`
@@ -135,12 +160,13 @@ function openWindow(
       blocked: new BlockStats(scratch),
       favicons: new FaviconStore(scratch),
     }
-    windowBlocker = setUpSession(session.fromPartition(partition), windowProfile)
+    windowFilters = setUpSession(session.fromPartition(partition), windowProfile)
   }
   const w = new BrowserWindowController(
     {
       profile: windowProfile,
-      blocker: windowBlocker,
+      ...windowFilters,
+      engine: () => engine.get(),
       extensions: opts.private ? null : extensions,
       articles,
       theme: () => theme.get(),
@@ -341,7 +367,10 @@ function open(launch: Launch): void {
 app.whenReady().then(async () => {
   lists = new Adblock(join(app.getPath('userData'), 'adblock.bin'), buildEngine)
   // Before any tab exists, so restored tabs are filtered from their first request.
-  await lists.load()
+  danger = new DangerList(join(app.getPath('userData'), 'dangerous-sites.txt'), (url) =>
+    net.fetch(url, { credentials: 'omit' }),
+  )
+  await Promise.all([lists.load(), danger.load()])
   profile = openProfile(app.getPath('userData'), () => {
     applyThemeMode()
     for (const w of windows) w.profileChanged()
@@ -359,8 +388,15 @@ app.whenReady().then(async () => {
   downloads = new DownloadManager((list) => {
     for (const w of windows) w.send(Channel.downloadsState, list)
   })
+  engine = new EngineUpdates(
+    process.versions.electron,
+    (url) => net.fetch(url, { credentials: 'omit' }),
+    () => {
+      for (const w of windows) w.engineChanged()
+    },
+  )
   extensions = extensionHost()
-  blocker = setUpSession(session.defaultSession, profile)
+  filters = setUpSession(session.defaultSession, profile)
   // Also before any tab, so extensions see restored pages from the start, as in other browsers.
   await extensions.loadAll()
   saved = new SessionStore(profile.db, () =>
@@ -377,6 +413,12 @@ app.whenReady().then(async () => {
   // Without lists nothing is blocked, so get them now; an update can wait until startup is over.
   if (lists.ready) setTimeout(() => void lists.refresh(), 15_000)
   else void lists.refresh()
+  if (danger.ready) setTimeout(() => void danger.refresh(), 20_000)
+  else void danger.refresh()
+  // Boogle can stay open for days, and dangerous sites come and go within hours.
+  setInterval(() => void danger.refresh(), 3_600_000)
+  setTimeout(() => void engine.check(), 60_000)
+  setInterval(() => void engine.check(), 6 * 3_600_000)
   setInterval(() => {
     for (const w of windows) w.tabs.sleepIdle()
   }, 60_000)

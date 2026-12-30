@@ -1,5 +1,6 @@
 import type { Settings } from '@boogle/protocol'
 import type { DefaultBrowserState } from '../default-browser'
+import type { EngineState } from '../net/engine-update'
 import type { Bookmark } from '../profile/bookmarks'
 import type { HistoryRow } from '../profile/history'
 import { SEARCH_ENGINES } from '../url'
@@ -198,10 +199,28 @@ export function extensionsHtml(
   )
 }
 
+/** What the key to the cookies on disk is kept in: the system's keyring, nothing safe, or there is no key. */
+export type CookieKey = 'keyring' | 'weak' | 'off'
+
+function securityHtml(engine: EngineState, cookies: CookieKey): string {
+  const { current, next, ended, checked } = engine
+  const update = !next
+    ? `<p>Browser engine: Electron ${esc(current)}${checked ? ', up to date.' : '.'}</p>`
+    : `<p><b>Security update available.</b> Boogle Woogle runs on Electron ${esc(current)}, and ${esc(next)} is out.${ended ? ' Your version no longer gets security fixes.' : ''}</p>
+      <p class="muted">In the boogle folder, run <code>pnpm --filter boogle update electron@${esc(next)}</code>, then install the package again.</p>`
+  const saved = {
+    keyring: 'Cookies are encrypted on disk, with a key in your system’s keyring.',
+    weak: 'No keyring was found, so the cookies on disk are easy to decrypt. Turn on KWallet or GNOME Keyring to protect them.',
+    off: 'Cookies are not encrypted on disk in this development version.',
+  }[cookies]
+  return `<h2>Security</h2>${update}<p>${saved}</p>`
+}
+
 export function settingsHtml(
   token: string,
   s: Settings,
   isDefault: DefaultBrowserState = 'unavailable',
+  security?: { engine: EngineState; cookies: CookieKey },
 ): string {
   const options = Object.entries(SEARCH_ENGINES)
     .map(
@@ -254,6 +273,8 @@ export function settingsHtml(
       `<label class="field"><span>Search engine</span><select name="searchEngine">${options}</select></label>
       ${check('searchSuggestions', 'Show suggestions from the search engine while typing')}
       ${check('blockAds', 'Block ads and trackers')}
+      ${check('warnDangerous', 'Warn before opening sites known for phishing or malware')}
+      ${check('httpsOnly', 'Warn before opening sites without an encrypted connection')}
       ${check('restoreSession', 'Reopen your windows and tabs on startup')}
       ${check('showBookmarksBar', 'Show the bookmarks bar')}
       ${check('compact', 'Compact mode: hide the bars until the mouse reaches the top of the window (Ctrl+Alt+C)')}
@@ -261,7 +282,7 @@ export function settingsHtml(
       <label class="field"><span>Colours</span><select name="theme">${theme}</select></label>
       <label class="field"><span>See-through window</span><select name="windowOpacity">${opacity}</select></label>
       <p><button>Save</button></p>`,
-    )}<h2>Default browser</h2>${
+    )}${security ? securityHtml(security.engine, security.cookies) : ''}<h2>Default browser</h2>${
       {
         yes: '<p>Links from other programs open in Boogle Woogle.</p>',
         no: form(

@@ -42,8 +42,10 @@ function launch(home: string, args: string[] = []): Promise<ElectronApplication>
   }
   // `pnpm test:packaged` runs the same tests on the packaged browser.
   const bin = process.env.BOOGLE_BIN
+  // Tests must not ask for, or write to, the user's real keyring.
+  const all = ['--password-store=basic', ...args]
   return electron.launch({
-    ...(bin ? { executablePath: resolve(bin), args } : { args: ['.', ...args] }),
+    ...(bin ? { executablePath: resolve(bin), args: all } : { args: ['.', ...all] }),
     // As in real use; extension service workers don't get their APIs without it.
     chromiumSandbox: true,
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
@@ -1365,6 +1367,114 @@ test('links from other programs open in the running browser', async () => {
     await expect(ui.getByRole('tab')).toHaveCount(3)
     await again()
     await expect.poll(windows).toBe(3)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('unencrypted and dangerous sites get a warning first, and programs a question', async () => {
+  const asked: string[] = []
+  const server = createServer((req, res) => {
+    asked.push(`${req.headers.host?.split(':')[0]}${req.url}`)
+    if (req.url === '/setup.sh') {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' })
+      res.end('echo hi')
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end('<title>plain page</title><p>hello</p><a href="/setup.sh">get</a>')
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const dir = join(home, '.config', 'boogle')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'dangerous-sites.txt'), 'bad.example')
+  const app = await launch(home, ['--host-resolver-rules=MAP *.example 127.0.0.1'])
+  try {
+    const ui = await chromeUi(app)
+    const tab = ui.getByRole('tab').first()
+
+    // The server speaks no TLS, so the upgrade fails. Nothing is sent in the clear before a yes.
+    await go(ui, `http://plain.example:${port}/`)
+    let warning = await pageAt(app, 'boogle://error')
+    await expect(warning.getByText('This site isn’t encrypted')).toBeVisible()
+    await expect(ui.locator('.display')).toContainText('plain.example')
+    await ui.getByLabel('Reload').click()
+    await expect(warning.getByText('This site isn’t encrypted')).toBeVisible()
+    expect(asked).toEqual([])
+    await warning.getByText('Open it anyway').click()
+    await expect(tab).toContainText('plain page')
+    // The yes was for that site only.
+    await go(ui, `http://other.example:${port}/`)
+    warning = await pageAt(app, 'boogle://error')
+    await expect(warning.getByText('other.example')).toBeVisible()
+    await warning.getByText('Back to safety').click()
+    await pageAt(app, 'boogle://newtab')
+    expect(asked.some((a) => a.startsWith('other.example'))).toBe(false)
+
+    await go(ui, `http://www.bad.example:${port}/`)
+    warning = await pageAt(app, 'boogle://error')
+    await expect(warning.getByText('This site may be dangerous')).toBeVisible()
+    // Going on past the danger still leaves the missing encryption.
+    await warning.getByText('Open it anyway').click()
+    await expect(warning.getByText('This site isn’t encrypted')).toBeVisible()
+    expect(asked.some((a) => a.includes('bad.example'))).toBe(false)
+    await warning.getByText('Open it anyway').click()
+    await expect(tab).toContainText('plain page')
+
+    // A script is saved like any file, but opening it takes a yes.
+    await app.evaluate(({ dialog, shell }) => {
+      const g = globalThis as unknown as { log: string[]; answer: number }
+      g.log = []
+      g.answer = 0
+      dialog.showMessageBox = (async (o: { detail: string }) => {
+        g.log.push(o.detail)
+        return { response: g.answer, checkboxChecked: false }
+      }) as unknown as typeof dialog.showMessageBox
+      shell.openPath = async (path) => {
+        g.log.push(`opened ${path}`)
+        return ''
+      }
+    })
+    const log = () => app.evaluate(() => (globalThis as unknown as { log: string[] }).log)
+    // The popover closes when its window loses focus, which parallel test windows cause.
+    const openIt = () =>
+      expect(async () => {
+        if (!(await ui.getByText('Can run programs').isVisible()))
+          await ui.getByLabel('Downloads').click({ timeout: 1000 })
+        await expect(ui.getByText('Came over an unencrypted connection')).toBeVisible({
+          timeout: 500,
+        })
+        await ui.getByRole('button', { name: 'Open', exact: true }).click({ timeout: 500 })
+      }).toPass({ timeout: 10_000 })
+    const page = await pageAt(app, `http://www.bad.example:${port}/`)
+    await page.getByText('get').click()
+    await expect.poll(() => existsSync(join(home, 'setup.sh'))).toBe(true)
+    await openIt()
+    await expect.poll(async () => (await log()).length).toBe(1)
+    expect((await log())[0]).toContain(
+      'It came from www.bad.example. The connection was not encrypted',
+    )
+    await app.evaluate(() => {
+      const g = globalThis as unknown as { answer: number }
+      g.answer = 1
+    })
+    await openIt()
+    await expect.poll(async () => (await log()).at(-1)).toBe(`opened ${join(home, 'setup.sh')}`)
+
+    // The settings page says how things stand, and the warning can be turned off.
+    await go(ui, 'boogle://settings')
+    const settings = await pageAt(app, 'boogle://settings')
+    await expect(settings.getByText('Browser engine: Electron')).toBeVisible()
+    await expect(settings.locator('input[name=warnDangerous]')).toBeChecked()
+    await settings.locator('input[name=httpsOnly]').uncheck()
+    await settings.getByRole('button', { name: 'Save' }).click()
+    await expect(settings.locator('input[name=httpsOnly]')).not.toBeChecked()
+    await go(ui, `http://other.example:${port}/`)
+    await expect.poll(() => asked.some((a) => a.startsWith('other.example'))).toBe(true)
   } finally {
     await quit(app)
     server.close()

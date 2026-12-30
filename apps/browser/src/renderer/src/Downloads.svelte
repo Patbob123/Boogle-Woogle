@@ -41,6 +41,8 @@ function status(d: DownloadInfo): string {
             <div class="track"><div class="fill" style:width="{Math.min(100, (d.received / d.total) * 100)}%"></div></div>
           {/if}
           <div class="meta">{status(d)}</div>
+          {#if d.program}<div class="meta">Can run programs: only open it if you trust it</div>{/if}
+          {#if d.insecure}<div class="meta">Came over an unencrypted connection</div>{/if}
         </div>
         {#if d.state === 'progressing'}
           <button onclick={() => act({ type: 'cancel', id: d.id })}>Cancel</button>

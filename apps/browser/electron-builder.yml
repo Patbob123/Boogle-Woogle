@@ -13,6 +13,9 @@ electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
   onlyLoadAppFromAsar: true
+  # Cookies on disk are encrypted with a key from the system's keyring. There is no way back from this:
+  # a boogle without it can't read the cookies any more.
+  enableCookieEncryption: true
 toolsets:
   # Its runtime is static; the old one needs FUSE 2, which Arch no longer installs.
   appimage: 1.0.3

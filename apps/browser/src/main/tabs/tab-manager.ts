@@ -14,11 +14,12 @@ import {
   WebContentsView,
 } from 'electron'
 import { showContextMenu } from '../context-menu'
-import { errorPageUrl, failedUrlOf, isCertError, isErrorPage } from '../error-page'
+import { errorPageUrl, failedUrlOf, isCertError, isErrorPage, parseErrorUrl } from '../error-page'
 import type { ExtensionHost } from '../extensions/host'
 import type { Bounds } from '../layout'
 import type { PageBlocker } from '../net/adblock'
 import { originOf } from '../net/permissions'
+import type { SiteGuard } from '../net/site-guard'
 import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
@@ -176,6 +177,7 @@ export interface TabManagerOptions {
   /** A site's stored icon has changed. */
   onNewIcon: () => void
   blocker: PageBlocker
+  guard: SiteGuard
   /** null in private windows. */
   extensions: ExtensionHost | null
   articles: ArticleStore
@@ -674,6 +676,9 @@ export class TabManager {
       if (e.isMainFrame && !e.isSameDocument) tab.blockedBefore = new Map(tab.blocked)
     })
     wc.on('will-navigate', (e, url) => {
+      // Only main opens error pages, so a link followed from one is the user's own choice.
+      const warning = parseErrorUrl(wc.getURL())
+      if (warning?.url === url) this.o.guard.allow(warning)
       if (isLoadable(url)) return
       // Error pages link back to the new tab page; nothing else may reach boogle://.
       if (isNewTab(url) && isErrorPage(wc.getURL())) return
@@ -693,12 +698,14 @@ export class TabManager {
     wc.on('did-fail-load', (_e, code, desc, validatedUrl, isMainFrame) => {
       // -3 is a navigation superseded by another one, not a failure.
       if (!isMainFrame || code === -3 || !isLoadable(validatedUrl)) return
+      const warning = this.o.guard.failed(wc, validatedUrl, code)
       void wc.loadURL(
         errorPageUrl({
           kind: isCertError(code) ? 'cert' : 'net',
           code,
           desc,
           url: validatedUrl,
+          ...warning,
         }),
       )
     })

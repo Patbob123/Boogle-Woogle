@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { PageAction } from '@boogle/protocol'
-import { dialog, protocol, type Session } from 'electron'
+import { app, dialog, protocol, type Session, safeStorage } from 'electron'
 import { defaultBrowser, makeDefaultBrowser } from './default-browser'
 import { errorPageHtml, parseErrorUrl } from './error-page'
 import type { ExtensionHost } from './extensions/host'
+import type { EngineState } from './net/engine-update'
 import { newTabCsp, newTabHtml } from './pages/newtab'
 import {
   bookmarksHtml,
+  type CookieKey,
   extensionsHtml,
   historyHtml,
   privacyHtml,
@@ -34,6 +36,13 @@ const PAGE_CSP =
 // The internal pages have no preload and no IPC. They change things by posting forms back here,
 // and this per-launch secret (which only our own pages ever contain) is what authorises a post.
 const token = randomBytes(32).toString('hex')
+
+/** How the cookies on disk are protected. Only the packaged browser has their encryption switched on. */
+function cookieKey(): CookieKey {
+  if (!app.isPackaged) return 'off'
+  const backend = safeStorage.getSelectedStorageBackend()
+  return backend === 'basic_text' || backend === 'unknown' ? 'weak' : 'keyring'
+}
 
 async function importBookmarks(profile: Profile): Promise<void> {
   const picked = await dialog.showOpenDialog({
@@ -122,6 +131,7 @@ export function handleInternalScheme(
   extensions: ExtensionHost,
   articles: ArticleStore,
   theme: () => Theme,
+  engine: () => EngineState,
 ): void {
   /** Every page's own styles are written in the theme's variables, which go in here. */
   const page = (html: string, csp: string | ((themeStyle: string) => string)): Response => {
@@ -151,7 +161,7 @@ export function handleInternalScheme(
     }
     switch (url.host) {
       case 'newtab': {
-        const { searchEngine: engine, windowOpacity } = profile.settings.get()
+        const { searchEngine, windowOpacity } = profile.settings.get()
         // Favourites first: the links on the bookmarks bar, then the pages visited most.
         const links = new Map<string, { url: string; title: string }>()
         if (ses === data) {
@@ -163,8 +173,8 @@ export function handleInternalScheme(
         }
         const top = [...links.values()]
         return page(
-          newTabHtml(engine, top, profile.blocked.counts(), windowOpacity),
-          newTabCsp(engine),
+          newTabHtml(searchEngine, top, profile.blocked.counts(), windowOpacity),
+          newTabCsp(searchEngine),
         )
       }
       case 'history': {
@@ -178,7 +188,13 @@ export function handleInternalScheme(
       case 'extensions':
         return page(extensionsHtml(token, extensions.list()), PAGE_CSP)
       case 'settings':
-        return page(settingsHtml(token, profile.settings.get(), await defaultBrowser()), PAGE_CSP)
+        return page(
+          settingsHtml(token, profile.settings.get(), await defaultBrowser(), {
+            engine: engine(),
+            cookies: cookieKey(),
+          }),
+          PAGE_CSP,
+        )
       case 'reader': {
         const article = articles.get(request.url)
         if (article) return page(readerHtml(article), readerCsp)

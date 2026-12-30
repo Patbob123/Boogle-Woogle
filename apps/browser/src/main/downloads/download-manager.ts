@@ -1,13 +1,19 @@
 import { existsSync } from 'node:fs'
 import type { DownloadAction, DownloadInfo } from '@boogle/protocol'
-import { app, type DownloadItem, type Session, shell } from 'electron'
+import { app, type DownloadItem, dialog, type Session, shell } from 'electron'
+import { isInsecure } from '../net/site-guard'
 import { uniquePath } from './paths'
+import { isProgram } from './risk'
 
 interface Entry {
   id: number
   item: DownloadItem
   path: string
   state: DownloadInfo['state']
+  /** The site it came from. */
+  host: string
+  program: boolean
+  insecure: boolean
 }
 
 /** Saves downloads to ~/Downloads (never overwriting) and reports progress to the chrome UI. */
@@ -22,7 +28,16 @@ export class DownloadManager {
     ses.on('will-download', (_e, item) => {
       const path = uniquePath(app.getPath('downloads'), item.getFilename(), existsSync)
       item.setSavePath(path)
-      const entry: Entry = { id: this.nextId++, item, path, state: 'progressing' }
+      const entry: Entry = {
+        id: this.nextId++,
+        item,
+        path,
+        state: 'progressing',
+        host: URL.parse(item.getURL())?.hostname ?? '',
+        program: isProgram(path),
+        // One unencrypted step on the way is enough to change the file.
+        insecure: item.getURLChain().some(isInsecure),
+      }
       this.entries.unshift(entry)
       item.on('updated', (_ev, state) => {
         entry.state = state === 'interrupted' ? 'interrupted' : 'progressing'
@@ -44,6 +59,8 @@ export class DownloadManager {
       received: e.item.getReceivedBytes(),
       total: e.item.getTotalBytes(),
       state: e.state,
+      program: e.program,
+      insecure: e.insecure,
     }))
   }
 
@@ -55,13 +72,34 @@ export class DownloadManager {
     }
     const e = this.entries.find((x) => x.id === a.id)
     if (!e) return
-    if (a.type === 'open' && e.state === 'completed') void shell.openPath(e.path)
+    if (a.type === 'open' && e.state === 'completed') void this.open(e)
     else if (a.type === 'show') shell.showItemInFolder(e.path)
     else if (a.type === 'cancel' && e.state === 'progressing') e.item.cancel()
     else if (a.type === 'remove' && e.state !== 'progressing') {
       this.entries = this.entries.filter((x) => x !== e)
       this.notify()
     }
+  }
+
+  /** Files that run programs are only opened after a question. */
+  private async open(e: Entry): Promise<void> {
+    if (e.program) {
+      const from = e.host ? ` It came from ${e.host}.` : ''
+      const changed = e.insecure
+        ? ' The connection was not encrypted, so it may have been changed.'
+        : ''
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'Boogle Woogle',
+        message: `Open ${e.path.split('/').pop()}?`,
+        detail: `This kind of file can run programs on your computer. Only open it if you trust where it came from.${from}${changed}`,
+        buttons: ['Cancel', 'Open anyway'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (response !== 1) return
+    }
+    await shell.openPath(e.path)
   }
 
   private notify(): void {

@@ -35,6 +35,7 @@ let layout = $state<WindowLayout>({
   private: false,
   opacity: 100,
   compact: false,
+  updateReady: false,
   theme: {},
 })
 let prompt = $state<PermissionPrompt | null>(null)
@@ -236,7 +237,12 @@ $effect(() => {
           </button>
         {/each}
         <Downloads list={downloads} />
-        <button class="menu-btn" aria-label="Menu" onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
+        <button
+          class="menu-btn"
+          class:update={layout.updateReady}
+          aria-label="Menu"
+          title={layout.updateReady ? 'Menu: a security update is available' : undefined}
+          onclick={() => window.boogle.appMenu()}><Icon name="menu" /></button>
       </div>
     </div>
     {#if bar.visible}
@@ -276,6 +282,19 @@ $effect(() => {
 </div>
 
 <style>
+  .menu-btn.update {
+    position: relative;
+  }
+  .menu-btn.update::after {
+    content: '';
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+  }
   .frame {
     position: fixed;
     inset: 0;

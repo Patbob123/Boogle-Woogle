@@ -28,7 +28,9 @@ import type { ExtensionHost } from './extensions/host'
 import { ExtensionPopup } from './extensions/popup'
 import { BOOKMARKS_BAR_HEIGHT, CARD_RADIUS, PROMPT_HEIGHT, pageBounds } from './layout'
 import type { PageBlocker } from './net/adblock'
+import type { EngineState } from './net/engine-update'
 import { originOf, PromptQueue } from './net/permissions'
+import type { SiteGuard } from './net/site-guard'
 import { print, savePdf } from './print'
 import type { Profile } from './profile'
 import type { Bookmark } from './profile/bookmarks'
@@ -43,6 +45,8 @@ import { isExtensionPage, isLoadable, NEWTAB_URL, searchUrl } from './url'
 export interface WindowDeps {
   profile: Profile
   blocker: PageBlocker
+  guard: SiteGuard
+  engine: () => EngineState
   /** null in private windows. */
   extensions: ExtensionHost | null
   articles: ArticleStore
@@ -107,6 +111,7 @@ export class BrowserWindowController {
       partition: deps.partition,
       zoom: deps.profile.zoom,
       blocker: deps.blocker,
+      guard: deps.guard,
       extensions: deps.extensions,
       articles: deps.articles,
       history: this.private ? null : deps.profile.history,
@@ -300,6 +305,11 @@ export class BrowserWindowController {
     this.popup?.raise()
   }
 
+  /** There is news about the engine's updates. */
+  engineChanged(): void {
+    this.sendLayout()
+  }
+
   /** The theme changed: recolour the chrome UI and the internal pages that are open. */
   themeChanged(): void {
     this.sendLayout()
@@ -472,7 +482,17 @@ export class BrowserWindowController {
       registerAccelerator: false,
       click: () => this.runCommand(c),
     })
+    const { next } = this.deps.engine()
     Menu.buildFromTemplate([
+      ...(next
+        ? [
+            {
+              label: 'Security update available…',
+              click: () => this.runCommand({ type: 'openPage', url: 'boogle://settings' }),
+            },
+            { type: 'separator' as const },
+          ]
+        : []),
       item('New tab', 'Ctrl+T', { type: 'newTab' }),
       item('New window', 'Ctrl+N', { type: 'newWindow' }),
       item('New private window', 'Ctrl+Shift+N', { type: 'newPrivateWindow' }),
@@ -522,6 +542,7 @@ export class BrowserWindowController {
       private: this.private,
       opacity: this.deps.profile.settings.get().windowOpacity,
       compact: this.sentCompact,
+      updateReady: this.deps.engine().next !== null,
       theme: themeVars(this.deps.theme()),
     }
     this.send(Channel.layout, layout)

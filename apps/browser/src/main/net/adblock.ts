@@ -5,6 +5,7 @@ import type { Session, WebContents } from 'electron'
 import type { Db } from '../profile/db'
 import { readerSource } from '../url'
 import { originOf } from './permissions'
+import type { SiteGuard } from './site-guard'
 
 const MAX_AGE = 24 * 3_600_000
 const MAX_TOKENS = 5000
@@ -160,6 +161,8 @@ export class PageBlocker {
     private readonly lists: Adblock,
     private readonly sites: AdblockStore,
     private readonly enabled: () => boolean,
+    /** Asked first: Electron has room for just one of these request filters per session. */
+    private readonly guard: Pick<SiteGuard, 'check'>,
   ) {}
 
   /** Did the user turn blocking off for this site? */
@@ -176,6 +179,8 @@ export class PageBlocker {
     ses.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
       (d, callback) => {
+        const guarded = this.guard.check(d)
+        if (guarded) return callback(guarded)
         if (d.resourceType === 'mainFrame') return callback({})
         const wc = d.webContents && !d.webContents.isDestroyed() ? d.webContents : null
         const initiator = originOf(d.initiatorOrigin ?? '')

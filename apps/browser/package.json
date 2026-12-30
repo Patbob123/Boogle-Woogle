@@ -16,7 +16,7 @@
     "test:e2e": "electron-vite build && playwright test",
     "perf": "electron-vite build && node perf/budget.ts",
     "bundle": "electron-vite build",
-    "test:packaged": "BOOGLE_BIN=release/linux-unpacked/boogle playwright test --grep-invert @relaunch"
+    "test:packaged": "BOOGLE_BIN=release/linux-unpacked/boogle playwright test"
   },
   "devDependencies": {
     "@boogle/protocol": "workspace:*",
@@ -24,7 +24,7 @@
     "@playwright/test": "^1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^26.6.12",
-    "electron": "^45.7.0",
+    "electron": "^45.8.3",
     "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "svelte": "^5.61.0",

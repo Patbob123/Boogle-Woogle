@@ -1,6 +1,8 @@
 import { isLoadable } from './url'
 
-export type ErrorKind = 'cert' | 'net' | 'crash'
+/** `http` and `danger` are warnings: the page was stopped by us, and the user may go on. */
+export type ErrorKind = 'cert' | 'net' | 'crash' | 'http' | 'danger'
+const KINDS: readonly string[] = ['cert', 'net', 'crash', 'http', 'danger'] satisfies ErrorKind[]
 
 export interface ErrorInfo {
   kind: ErrorKind
@@ -32,9 +34,9 @@ export function parseErrorUrl(url: string): ErrorInfo | null {
   try {
     const q = new URL(url).searchParams
     const kind = q.get('kind')
-    if (kind !== 'cert' && kind !== 'net' && kind !== 'crash') return null
+    if (!kind || !KINDS.includes(kind)) return null
     return {
-      kind,
+      kind: kind as ErrorKind,
       code: Number(q.get('code')) || 0,
       desc: q.get('desc') ?? '',
       url: q.get('url') ?? '',
@@ -73,6 +75,16 @@ export function errorPageHtml(info: ErrorInfo): string {
     title = 'Your connection isn’t private'
     body = `Boogle Woogle couldn’t verify the identity of <b>${host}</b>. Someone could be intercepting your connection, so the page was not loaded.`
     actions = '<a class="main" href="boogle://newtab">Back to safety</a>'
+  } else if (info.kind === 'http' || info.kind === 'danger') {
+    if (info.kind === 'http') {
+      title = 'This site isn’t encrypted'
+      body = `Boogle Woogle tried to open <b>${host}</b> over an encrypted connection, but that didn’t work. Without one, others on the network can read and change what you see and type.`
+    } else {
+      title = 'This site may be dangerous'
+      body = `<b>${host}</b> is on a list of sites that steal passwords or spread malware, so it was not opened.`
+    }
+    // Following this link is how the user says yes: see SiteGuard.allow.
+    actions = `<a class="main" href="boogle://newtab">Back to safety</a>${retry ? `<a class="anyway" href="${retry}">Open it anyway</a>` : ''}`
   } else if (info.kind === 'crash') {
     title = 'This tab crashed'
     body = 'Something went wrong while showing this page.'
@@ -93,6 +105,7 @@ export function errorPageHtml(info: ErrorInfo): string {
   p{margin:0 0 8px;opacity:.8}
   code{display:block;margin:14px 0 22px;font-size:12px;opacity:.5}
   a.main{display:inline-block;padding:8px 20px;border-radius:999px;background:var(--accent);color:var(--tint-solid);text-decoration:none;font-weight:500}
+  a.anyway{margin-left:18px;color:inherit;font-size:13px;opacity:.7}
 </style></head>
 <body><main><h1>${escapeHtml(title)}</h1><p>${body}</p><code>${desc}</code>${actions}</main></body></html>`
 }

@@ -6,3 +6,5 @@ allowBuilds:
   esbuild: true
   # Only makes Windows installers.
   electron-winstaller: false
+minimumReleaseAgeExclude:
+  - electron@45.8.3

@@ -21,6 +21,10 @@ export const Settings = z.object({
   restoreSession: z.boolean().default(true),
   showBookmarksBar: z.boolean().default(true),
   blockAds: z.boolean().default(true),
+  /** Ask before opening a site that has no encrypted connection. */
+  httpsOnly: z.boolean().default(true),
+  /** Ask before opening a site known for phishing or malware. */
+  warnDangerous: z.boolean().default(true),
   sleepAfter: SleepAfter.default(60),
   windowOpacity: WindowOpacity.default(55),
   theme: ThemeMode.default('desktop'),
@@ -54,6 +58,8 @@ export const PageAction = z.discriminatedUnion('action', [
     restoreSession: checkbox,
     showBookmarksBar: checkbox,
     blockAds: checkbox,
+    httpsOnly: checkbox,
+    warnDangerous: checkbox,
     sleepAfter: z.coerce.number().pipe(SleepAfter),
     windowOpacity: z.coerce.number().pipe(WindowOpacity),
     theme: ThemeMode,

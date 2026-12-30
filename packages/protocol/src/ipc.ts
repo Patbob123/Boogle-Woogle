@@ -50,6 +50,8 @@ export const WindowLayout = z.object({
   opacity: z.number(),
   /** Compact mode is hiding the bars: they only show, over the page, when asked for. */
   compact: z.boolean(),
+  /** The browser engine has a newer version, which mostly means security fixes. */
+  updateReady: z.boolean(),
   /** CSS variables with the theme's colours. */
   theme: z.record(z.string(), z.string()),
 })
@@ -128,6 +130,10 @@ export const DownloadInfo = z.object({
   /** 0 when the server didn't say. */
   total: z.number(),
   state: z.enum(['progressing', 'completed', 'cancelled', 'interrupted']),
+  /** Opening it can run a program. */
+  program: z.boolean(),
+  /** It came over a connection that isn't encrypted, so it may have been changed on the way. */
+  insecure: z.boolean(),
 })
 export type DownloadInfo = z.infer<typeof DownloadInfo>
 
