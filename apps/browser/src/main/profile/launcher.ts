@@ -28,15 +28,16 @@ export class LauncherStore {
     return this.all().find((l) => l.id === id)
   }
 
-  add(title: string, url: string, icon: string | null = null): void {
+  add(title: string, url: string, icon: string | null = null, before: number | null = null): void {
     const all = this.all()
     if (all.length >= MAX_LAUNCHERS || all.some((l) => l.url === url)) return
-    this.db
+    const { lastInsertRowid } = this.db
       .prepare(
         'INSERT INTO launcher (title, url, icon, position) SELECT ?, ?, ?, COALESCE(MAX(position), 0) + 1 FROM launcher',
       )
       .run(title, url, icon)
-    this.onChange()
+    if (before === null) this.onChange()
+    else this.place(Number(lastInsertRowid), before)
   }
 
   /** Put it in front of another one, or at the end. */

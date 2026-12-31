@@ -124,7 +124,7 @@ async function sleep() {
       {/each}
     </ul>
     {#if level === 'max'}<p class="meta">Signs you out of every website.</p>{/if}
-    {#if isPrivate}<p class="meta">Cleans what this private window stored, and boogle’s list of downloads.</p>{/if}
+    {#if isPrivate}<p class="meta">Cleans only what this private window stored.</p>{/if}
     <button class="wide main" disabled={busy} onclick={clean}>{busy ? 'Working…' : 'Start cleaning'}</button>
     <p class="done" role="status">{done}</p>
   </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { BookmarksBar } from '@boogle/protocol'
 import Icon from './Icon.svelte'
+import { ui } from './ui.svelte'
 
 type Item = BookmarksBar['items'][number]
 let { items }: { items: Item[] } = $props()
@@ -54,8 +55,8 @@ function drop(b: Item) {
         aria-label={b.title || b.url}
         inert={i >= fit}
         draggable="true"
-        ondragstart={() => (dragged = b.id)}
-        ondragend={() => (dragged = target = null)}
+        ondragstart={() => (dragged = ui.dragBookmark = b.id)}
+        ondragend={() => (dragged = target = ui.dragBookmark = null)}
         ondragover={(e) => over(e, b)}
         ondragleave={() => (target = null)}
         ondrop={() => drop(b)}

@@ -21,6 +21,9 @@ test('launcher buttons keep their order and icon, and a page is only there once'
   l.remove(idOf(l, 'B'))
   expect(titles(l)).toEqual(['A', 'C'])
   expect(changes).toBe(6)
+  l.add('D', 'https://d.test/', null, idOf(l, 'C'))
+  expect(titles(l)).toEqual(['A', 'D', 'C'])
+  expect(changes).toBe(7)
 })
 
 test('there is a limit to them', () => {

@@ -32,8 +32,24 @@ export const LauncherAction = z.discriminatedUnion('type', [
   /** Goes to the tab that has the site open, if there is one. */
   z.object({ type: z.literal('open'), id: z.number().int(), newTab: z.boolean() }),
   z.object({ type: z.literal('menu'), id: z.number().int() }),
-  /** Add the page of a tab. */
-  z.object({ type: z.literal('add'), tab: z.number().int() }),
+  /** Add the page of a tab, in front of another button or at the end. */
+  z.object({
+    type: z.literal('add'),
+    tab: z.number().int(),
+    before: z.number().int().nullable().optional(),
+  }),
+  /** A bookmark, or all links in a folder. */
+  z.object({
+    type: z.literal('addBookmark'),
+    id: z.number().int(),
+    before: z.number().int().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('addUrl'),
+    url: z.string().max(8192),
+    title: z.string().max(1000),
+  }),
+  z.object({ type: z.literal('remove'), id: z.number().int() }),
   z.object({
     type: z.literal('place'),
     id: z.number().int(),
@@ -100,6 +116,8 @@ export const WindowLayout = z.object({
   opacity: z.number(),
   /** Compact mode is hiding the bars: they only show, over the page, when asked for. */
   compact: z.boolean(),
+  /** It is switched on, also where the bars stay, like on the new tab page. */
+  compactOn: z.boolean(),
   /** Zen Mode: the bars are a sidebar on this side. */
   zen: z.enum(['left', 'right']).nullable(),
   /** The browser engine has a newer version, which mostly means security fixes. */
@@ -197,7 +215,11 @@ export const TabAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('splitRatio'), id: z.number().int(), ratio: Split.shape.ratio }),
   z.object({ type: z.literal('groupNew'), id: z.number().int() }),
   /** Put a tab in a group; null takes it out. */
-  z.object({ type: z.literal('groupTab'), id: z.number().int(), group: z.number().int().nullable() }),
+  z.object({
+    type: z.literal('groupTab'),
+    id: z.number().int(),
+    group: z.number().int().nullable(),
+  }),
   z.object({
     type: z.literal('groupEdit'),
     group: z.number().int(),

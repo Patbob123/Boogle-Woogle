@@ -14,6 +14,7 @@ export const ui = $state<{
     | 'siteinfo'
     | 'bookmark'
     | 'cleaner'
+    | 'launcher'
     | null
   editing: boolean
   finding: boolean
@@ -23,6 +24,8 @@ export const ui = $state<{
   preview: { id: number; left: number; top: number } | null
   /** The tab being dragged. */
   dragTab: number | null
+  /** The bookmark being dragged. */
+  dragBookmark: number | null
 }>({
   popover: null,
   editing: false,
@@ -30,4 +33,5 @@ export const ui = $state<{
   siteAt: 0,
   preview: null,
   dragTab: null,
+  dragBookmark: null,
 })

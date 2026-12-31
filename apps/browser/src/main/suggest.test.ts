@@ -53,7 +53,9 @@ describe('search engine suggestions', () => {
   })
 
   it('reads the OpenSearch response shape, without cookies', async () => {
-    const fetcher = vi.fn(async () => Response.json(['kde', ['kde plasma', 'kde connect']]))
+    const fetcher = vi.fn(async () =>
+      Response.json(['kde', ['kde plasma', 'kde connect', 'kde plasma']]),
+    )
     const out = await engineSuggestions('kde', 'duckduckgo', fetcher)
     expect(out.map((s) => s.title)).toEqual(['kde plasma', 'kde connect'])
     expect(fetcher).toHaveBeenCalledWith(

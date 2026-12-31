@@ -188,7 +188,7 @@ function openWindow(
       articles,
       theme: () => theme.get(),
       partition,
-      downloads: () => downloads.list(),
+      downloads: (ses) => downloads.list(ses),
       saveAs: (wc, url, page) => downloads.saveAs(wc, url, page),
       newWindow: (o) => openWindow({ private: o?.private }),
       burn: () => void burn(),
@@ -203,6 +203,7 @@ function openWindow(
         if (lastFocused === closed) lastFocused = undefined
         if (partition) {
           const ses = session.fromPartition(partition)
+          downloads.closed(ses, session.defaultSession)
           void ses.clearStorageData()
           void ses.clearCache()
         }
@@ -258,7 +259,7 @@ async function burn(): Promise<void> {
       permissions: true,
     })
     articles.clear()
-    downloads.act({ type: 'clear', id: 0 })
+    downloads.act(session.defaultSession, { type: 'clear', id: 0 })
     saved.flush()
     shred(profile.db)
   } catch (e) {
@@ -406,7 +407,7 @@ handle(Channel.tabAction, TabAction, (w, a) => {
 handle(Channel.navAction, NavAction, (w, a) => w.tabs.nav(a, NEWTAB_URL))
 handle(Channel.findAction, FindAction, (w, a) => w.find(a))
 handle(Channel.historyGo, HistoryGo, (w, go) => w.tabs.goToHistory(go.index))
-handle(Channel.downloadAction, DownloadAction, (_w, a) => downloads.act(a))
+handle(Channel.downloadAction, DownloadAction, (w, a) => downloads.act(w.session, a))
 handle(Channel.bookmarkPage, z.undefined(), (w) => w.bookmarkPage())
 handle(Channel.bookmarkAction, BookmarkAction, (w, a) => w.bookmarkAction(a))
 handle(Channel.permissionAnswer, PermissionAnswer, (w, a) => w.prompts.answer(a.id, a.answer))
@@ -428,8 +429,8 @@ const cleanerFor = (w: BrowserWindowController): CleanerDeps => ({
   profile: w.private ? null : profile,
   tabs: w.tabs,
   downloads: {
-    finished: () => downloads.finished(),
-    clear: () => downloads.act({ type: 'clear', id: 0 }),
+    finished: () => downloads.finished(w.session),
+    clear: () => downloads.act(w.session, { type: 'clear', id: 0 }),
   },
   ask: (q) => w.ask(q),
 })
@@ -499,7 +500,12 @@ function open(launch: Launch): void {
 Menu.setApplicationMenu(null)
 
 app.whenReady().then(async () => {
-  lists = new Adblock(join(app.getPath('userData'), 'adblock.bin'), buildEngine)
+  // The number goes up when our own rules change, so that they don't wait for the next daily update.
+  lists = new Adblock(
+    join(app.getPath('userData'), 'adblock-2.bin'),
+    buildEngine,
+    join(app.getPath('userData'), 'adblock.bin'),
+  )
   // Before any tab exists, so restored tabs are filtered from their first request.
   danger = new DangerList(join(app.getPath('userData'), 'dangerous-sites.txt'), (url) =>
     net.fetch(url, { credentials: 'omit' }),
@@ -520,8 +526,8 @@ app.whenReady().then(async () => {
   applyThemeMode()
   nativeTheme.on('updated', () => theme.refresh())
   downloads = new DownloadManager(
-    (list) => {
-      for (const w of windows) w.send(Channel.downloadsState, list)
+    () => {
+      for (const w of windows) w.send(Channel.downloadsState, downloads.list(w.session))
     },
     askUser,
     () => profile.settings.get().askDownload,

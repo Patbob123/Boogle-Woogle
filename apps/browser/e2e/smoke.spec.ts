@@ -36,10 +36,10 @@ async function chromeUi(app: ElectronApplication): Promise<Page> {
 function launch(home: string, args: string[] = []): Promise<ElectronApplication> {
   // Fresh filter lists of our own, so tests never download the real ones.
   const dir = join(home, '.config', 'boogle')
-  if (!existsSync(join(dir, 'adblock.bin'))) {
+  if (!existsSync(join(dir, 'adblock-2.bin'))) {
     mkdirSync(dir, { recursive: true })
     const engine = FiltersEngine.parse('/ads.js$script\n/track$ping\n###promo\n##.sponsored-box')
-    writeFileSync(join(dir, 'adblock.bin'), engine.serialize())
+    writeFileSync(join(dir, 'adblock-2.bin'), engine.serialize())
   }
   // `pnpm test:packaged` runs the same tests on the packaged browser.
   const bin = process.env.BOOGLE_BIN
@@ -921,6 +921,8 @@ test('private windows share nothing with the profile; cookies can be removed', a
   const seen: (string | undefined)[] = []
   const server = createServer((req, res) => {
     if (req.url === '/private') seen.push(req.headers.cookie)
+    if (req.url?.endsWith('.zip'))
+      return res.writeHead(200, { 'content-type': 'application/zip' }).end('zip')
     res.writeHead(200, {
       'content-type': 'text/html',
       ...(req.url === '/set' ? { 'set-cookie': 'who=me; Max-Age=3600' } : {}),
@@ -944,6 +946,18 @@ test('private windows share nothing with the profile; cookies can be removed', a
     await go(priv, `http://127.0.0.1:${port}/private`)
     await expect(priv.getByRole('tab').first()).toContainText('page /private')
     expect(seen).toEqual([undefined])
+
+    // Its downloads aren't listed anywhere else, and those of other windows not in it.
+    await saveWithoutAsking(app, ui)
+    await go(ui, `http://127.0.0.1:${port}/normal.zip`)
+    await go(priv, `http://127.0.0.1:${port}/secret.zip`)
+    const names = (w: Page) => w.locator('.pop .name')
+    for (const w of [ui, priv]) await w.getByLabel('Downloads').click()
+    await expect(names(ui)).toHaveText(['normal.zip'])
+    await expect(names(priv)).toHaveText(['secret.zip'])
+    await expect.poll(() => existsSync(join(home, 'secret.zip'))).toBe(true)
+    await ui.keyboard.press('Escape')
+    await priv.keyboard.press('Escape')
 
     await go(ui, 'boogle://history')
     const history = await pageAt(app, 'boogle://history')
@@ -1261,10 +1275,17 @@ test('compact mode hides the bars until they are wanted @alone', async () => {
     await ui.waitForTimeout(200)
     expect(await shown()).toBe(true)
     expect(await stack()).toEqual({ y: 106, top: 'page' })
+    // So a button says that it is on, and a line shows where hidden bars are.
+    const indicator = ui.getByLabel('Compact mode is on')
+    await expect(indicator).toBeVisible()
+    await expect(ui.locator('.handle')).toHaveCount(0)
 
     await go(ui, url)
     await expect.poll(stack).toEqual({ y: 8, top: 'page' })
     await expect.poll(shown).toBe(false)
+    await expect(ui.locator('.handle')).toBeVisible()
+    if (process.env.BOOGLE_SHOTS)
+      await ui.screenshot({ path: join(process.env.BOOGLE_SHOTS, 'compact.png') })
 
     // The mouse brings them out, and they stay while it is on them, also after switching tabs.
     await ui.mouse.move(400, 3)
@@ -2520,7 +2541,13 @@ test('a page can sign in through a popup, which closes itself', async () => {
       })
       expect(prefs).toEqual([true, true, false, null])
       // An unrelated tab next to it must not be where closing leads.
-      await login.getByRole('button', { name: 'ok' }).click()
+      // The click closes its own page, sometimes before Playwright is done with it. What follows shows it worked.
+      await login
+        .getByRole('button', { name: 'ok' })
+        .click()
+        .catch((e) => {
+          if (!/has been closed/.test(String(e))) throw e
+        })
       await expect(tabs).toHaveCount(1)
       await expect(tabs.first()).toContainText('signed in')
       await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
@@ -3001,14 +3028,46 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     // --- launcher ---
     await expect(ui.locator('.launcher')).toHaveCount(0)
     await ui.getByLabel('Menu', { exact: true }).click()
-    await ui.getByRole('menuitem', { name: 'Zen Mode' }).click()
+    await ui.getByRole('menuitemcheckbox', { name: 'Zen Mode' }).click()
     const launcher = ui.locator('.launcher')
-    await launcher.getByText('Add this page to the launcher').click()
-    await expect(launcher.getByRole('button')).toHaveCount(1)
+    const sites = launcher.locator('.site')
+    const picker = ui.getByRole('form', { name: 'Add to launcher' })
+    await expect(sites).toHaveCount(0)
+    await shot(ui, 'launcher-empty')
+    // Several can be added in one go, and taken out again.
+    await launcher.getByLabel('Add sites').click()
+    await picker.getByRole('checkbox', { name: 'page /one' }).click()
+    await picker.getByRole('checkbox', { name: 'page /two' }).click()
+    await expect(sites).toHaveCount(2)
+    await picker.getByRole('textbox').fill('example.test/a')
+    await picker.getByRole('textbox').press('Enter')
+    await expect(sites).toHaveCount(3)
+    await picker.getByRole('textbox').fill('')
+    await shot(ui, 'launcher-picker')
+    await picker.getByRole('checkbox', { name: 'page /one' }).click()
+    await expect(sites).toHaveCount(2)
+    await ui.keyboard.press('Escape')
+    await expect(picker).toHaveCount(0)
+    // A bookmark dragged onto a button goes in front of it, and stays a bookmark.
+    await ui.evaluate(() => window.boogle.bookmarkPage())
+    await ui.keyboard.press('Escape')
+    const bookmark = ui.locator('.bookmarks').getByLabel('page /one')
+    await bookmark.dragTo(sites.first())
+    await expect(sites).toHaveCount(3)
+    await expect(sites.first()).toHaveAttribute('aria-label', 'page /one')
+    await expect(bookmark).toBeVisible()
+    await shot(ui, 'launcher-three')
+    // Back to one, for what follows.
+    await launcher.getByLabel('Add sites').click()
+    await picker.getByRole('checkbox', { name: 'page /two' }).first().click()
+    await ui.keyboard.press('Escape')
+    await choose('Remove from launcher')
+    await launcher.getByLabel('example.test/a').click({ button: 'right' })
+    await expect(sites).toHaveCount(1)
     await tabs.last().click({ button: 'right' })
     await ui.getByRole('menuitem', { name: 'Add to launcher' }).click()
-    await expect(launcher.getByRole('button')).toHaveCount(2)
-    await expect(launcher.locator('img')).toHaveCount(2)
+    await expect(sites).toHaveCount(2)
+    await expect(launcher.locator('.icon')).toHaveCount(2)
     // It goes to the tab that has the site, or opens one if none does.
     await launcher.getByLabel('page /two').click()
     await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
@@ -3021,11 +3080,9 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     await launcher.getByLabel('page /one').click()
     await expect(tabs).toHaveCount(2)
     await expect(tabs.last()).toContainText('page /one')
-    // They are no bookmarks.
-    await expect(ui.locator('.bookmarks')).toContainText('Press Ctrl+D')
     await choose('Remove from launcher')
     await launcher.getByLabel('page /two').click({ button: 'right' })
-    await expect(launcher.getByRole('button')).toHaveCount(1)
+    await expect(sites).toHaveCount(1)
 
     // --- memory and cleaner ---
     const panel = ui.getByRole('dialog', { name: 'Memory and cleaner' })
@@ -3046,7 +3103,7 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     await expect(panel).toContainText('0 visits')
     expect(await cookies()).toBeGreaterThan(0)
     // Erasing the history doesn't blank the launcher.
-    await expect(launcher.locator('img')).toHaveCount(1)
+    await expect(launcher.locator('.icon')).toHaveCount(1)
     // The strongest level asks first.
     await panel.getByRole('radio', { name: 'Max' }).click()
     await panel.getByText('Start cleaning').click()

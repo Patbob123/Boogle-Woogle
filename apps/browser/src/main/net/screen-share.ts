@@ -43,7 +43,10 @@ function choose(
   return new Promise((resolve) => {
     Menu.buildFromTemplate([
       { label: 'Share with this page:', enabled: false },
-      ...sources.map((s) => ({ label: s.name.slice(0, 80), click: () => resolve(s) })),
+      ...sources.map((s) => ({
+        label: s.name.slice(0, 80).replaceAll('&', '&&'),
+        click: () => resolve(s),
+      })),
     ]).popup({
       window: win,
       // Also runs after a click, whose answer has to win.

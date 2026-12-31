@@ -9,7 +9,23 @@ describe('resolveInput', () => {
   it('adds https:// to bare hosts', () => {
     expect(resolveInput('example.com')).toBe('https://example.com/')
     expect(resolveInput('sub.example.co.uk/path')).toBe('https://sub.example.co.uk/path')
-    expect(resolveInput('localhost:3000')).toBe('https://localhost:3000/')
+  })
+  it('opens things on the local network, which have no certificate, with http://', () => {
+    for (const [typed, url] of [
+      ['localhost:3000', 'http://localhost:3000/'],
+      ['localhost/x?y', 'http://localhost/x?y'],
+      ['192.168.1.1', 'http://192.168.1.1/'],
+      ['10.0.0.2:8080/admin', 'http://10.0.0.2:8080/admin'],
+      ['[::1]:5173', 'http://[::1]:5173/'],
+      ['router:8080', 'http://router:8080/'],
+      ['nas.local', 'http://nas.local/'],
+      ['1.1.1.1', 'https://1.1.1.1/'],
+    ] as const)
+      expect(resolveInput(typed), typed).toBe(url)
+  })
+  it('searches for what only resembles an address', () => {
+    for (const typed of ['me@example.com', '3:2', '999.1.1.1', '1.2.3', 'cats: a.com', 'node 18.2'])
+      expect(resolveInput(typed), typed).toContain('duckduckgo.com/?q=')
   })
   it('searches for everything else', () => {
     expect(resolveInput('cats in hats')).toBe('https://duckduckgo.com/?q=cats%20in%20hats')

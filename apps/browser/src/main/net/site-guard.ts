@@ -1,5 +1,6 @@
 import type { OnBeforeRequestListenerDetails, Session, WebContents } from 'electron'
 import { type ErrorInfo, errorPageUrl } from '../error-page'
+import { isLocalHost } from '../url'
 import type { DangerList } from './danger-list'
 
 const ERR_BLOCKED_BY_CLIENT = -20
@@ -7,26 +8,6 @@ const ERR_BLOCKED_BY_CLIENT = -20
 const UNREACHABLE = new Set([-105, -106, -137])
 /** Some servers never answer on the secure port, and Chromium would wait for minutes. */
 const UPGRADE_TIMEOUT = 8000
-
-/** Hosts on this computer or the local network, which can't get a certificate. */
-export function isLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, '')
-  if (host.startsWith('['))
-    // Loopback, unique local (fc00::/7) and link-local (fe80::/10).
-    return host === '[::1]' || /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host)
-  if (/^[\d.]+$/.test(host)) {
-    const [a = 0, b = 0] = host.split('.').map(Number)
-    return (
-      a === 127 ||
-      a === 10 ||
-      a === 0 ||
-      (a === 192 && b === 168) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 169 && b === 254)
-    )
-  }
-  return !host.includes('.') || /\.(local|localhost|lan|internal|test|home\.arpa)$/.test(host)
-}
 
 /** An unencrypted address on the internet. */
 export function isInsecure(url: string): boolean {

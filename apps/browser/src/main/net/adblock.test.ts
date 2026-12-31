@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
@@ -6,6 +6,7 @@ import { FiltersEngine } from '@ghostery/adblocker'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDb } from '../profile/db'
 import { Adblock, AdblockStore } from './adblock'
+import { EXTRA_RULES } from './adblock-extra'
 
 const LIST =
   '||tracker.test^$third-party\nnews.test##.house-ad\n##.sponsored\n@@||tracker.test/ok.js'
@@ -90,6 +91,31 @@ describe('Adblock', () => {
     utimesSync(file, old, old)
     await a.refresh()
     expect(build).toHaveBeenCalledOnce()
+  })
+
+  it('uses the lists of an older boogle until it has made its own', async () => {
+    const old = `${file}.old`
+    await new Adblock(old, () => compile()).refresh()
+    const build = vi.fn(() => compile())
+    const a = new Adblock(file, build, old)
+    await a.load()
+    expect(a.ready).toBe(true)
+    await a.refresh()
+    expect(build).toHaveBeenCalledOnce()
+    expect(existsSync(old)).toBe(false)
+    expect(existsSync(file)).toBe(true)
+  })
+
+  it('has rules of its own for YouTube, and only there', () => {
+    const engine = FiltersEngine.parse(EXTRA_RULES.join('\n'))
+    const rules = engine.getFilters().cosmeticFilters
+    expect(rules).toHaveLength(3)
+    for (const r of rules) {
+      expect(r.isScriptInject()).toBe(true)
+      expect(r.parseScript()?.name).toBe('trusted-edit-inbound-object')
+      expect(r.match('www.youtube.com', 'youtube.com')).toBe(true)
+      expect(r.match('news.test', 'news.test')).toBe(false)
+    }
   })
 
   it('keeps the old lists when an update fails', async () => {

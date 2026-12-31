@@ -83,9 +83,44 @@ export function refererFor(page: string, target: string): string | null {
   return from.protocol === 'https:' && to.protocol === 'http:' ? null : `${from.origin}/`
 }
 
+/** Hosts on this computer or the local network, which can't get a certificate. */
+export function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '')
+  if (host.startsWith('['))
+    // Loopback, unique local (fc00::/7) and link-local (fe80::/10).
+    return host === '[::1]' || /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host)
+  if (/^[\d.]+$/.test(host)) {
+    const [a = 0, b = 0] = host.split('.').map(Number)
+    return (
+      a === 127 ||
+      a === 10 ||
+      a === 0 ||
+      (a === 192 && b === 168) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 169 && b === 254)
+    )
+  }
+  return !host.includes('.') || /\.(local|localhost|lan|internal|test|home\.arpa)$/.test(host)
+}
+
+/** Does this look like the start of an address: a name with a dot, an IP address, or a name with a port? */
+function looksLikeHost(input: string): boolean {
+  const host = /^[^/?#]*/.exec(input)?.[0] ?? ''
+  // A space, or an @ as in an email address.
+  if (/[\s@]/.test(host)) return false
+  return (
+    /^localhost(:\d+)?$/i.test(host) ||
+    /^\[[0-9a-f:.]+\](:\d+)?$/i.test(host) ||
+    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(host) ||
+    /^[^:]+\.[a-z]{2,}(:\d+)?$/i.test(host) ||
+    // Like router:8080, but not 3:2.
+    /^(?=.*[a-z])[a-z0-9-]+:\d{2,5}$/i.test(host)
+  )
+}
+
 /**
  * Turns what was typed in the address bar into a loadable URL.
- * Full http(s) URLs pass through, bare hosts get https://, anything else becomes a search.
+ * Full http(s) URLs pass through, bare hosts get https:// (local ones http://), anything else becomes a search.
  * Returns null for URLs with a scheme we refuse (javascript:, file: ...).
  */
 export function resolveInput(raw: string, engine: SearchEngineId = 'duckduckgo'): string | null {
@@ -98,15 +133,11 @@ export function resolveInput(raw: string, engine: SearchEngineId = 'duckduckgo')
   ) {
     return isLoadable(input) ? new URL(input).toString() : null
   }
-  const looksLikeHost =
-    !/\s/.test(input) &&
-    (/^localhost(:\d+)?(\/|$)/i.test(input) || /^[^\s/]+\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(input))
-  if (looksLikeHost) {
-    try {
-      return new URL(`https://${input}`).toString()
-    } catch {
-      /* fall through to search */
-    }
+  if (looksLikeHost(input) && !/\s/.test(input)) {
+    // Things on the local network rarely have a certificate, and nothing leaves it.
+    const u = URL.parse(`https://${input}`)
+    if (u && isLocalHost(u.hostname)) return new URL(`http://${input}`).toString()
+    if (u) return u.toString()
   }
   return searchUrl(input, engine)
 }

@@ -9,6 +9,8 @@ import { isProgram } from './risk'
 
 interface Entry {
   id: number
+  /** Windows only list the downloads of their own session, so private ones stay private. */
+  ses: Session
   item: DownloadItem
   path: string
   state: DownloadInfo['state']
@@ -16,6 +18,8 @@ interface Entry {
   host: string
   program: boolean
   insecure: boolean
+  /** Its private window is gone, so it isn't listed any more once it has finished. */
+  leftover?: boolean
 }
 
 const stateOf = (s: ReturnType<DownloadItem['getState']>): DownloadInfo['state'] => s
@@ -29,7 +33,7 @@ export class DownloadManager {
   private readonly asking = new Set<string>()
 
   constructor(
-    private readonly onChange: (list: DownloadInfo[]) => void,
+    private readonly onChange: () => void,
     private readonly ask: AskUser,
     /** Should every download ask where it goes? */
     private readonly askWhere: () => boolean,
@@ -52,30 +56,31 @@ export class DownloadManager {
           title: image ? 'Save image as' : 'Save file as',
           defaultPath: path,
         })
-        this.follow(item)
+        this.follow(item, ses)
         return
       }
       item.setSavePath(path)
-      this.add(item, path)
+      this.add(item, path, ses)
     })
   }
 
   /** Lists a download once the user has chosen where it goes. Cancelling the dialog leaves no trace. */
-  private follow(item: DownloadItem): void {
+  private follow(item: DownloadItem, ses: Session): void {
     const chosen = (): void => {
       const path = item.getSavePath()
       if (!path) return
       item.off('updated', chosen)
       item.off('done', chosen)
-      this.add(item, path)
+      this.add(item, path, ses)
     }
     item.on('updated', chosen)
     item.once('done', chosen)
   }
 
-  private add(item: DownloadItem, path: string): void {
+  private add(item: DownloadItem, path: string, ses: Session): void {
     const entry: Entry = {
       id: this.nextId++,
+      ses,
       item,
       path,
       state: stateOf(item.getState()),
@@ -91,13 +96,14 @@ export class DownloadManager {
     })
     item.once('done', (_ev, state) => {
       entry.state = stateOf(state)
+      if (entry.leftover) this.entries = this.entries.filter((e) => e !== entry)
       this.notify()
     })
     this.notify()
   }
 
-  list(): DownloadInfo[] {
-    return this.entries.map((e) => ({
+  list(ses: Session): DownloadInfo[] {
+    return this.of(ses).map((e) => ({
       id: e.id,
       name: e.path.split('/').pop() ?? 'download',
       received: e.item.getReceivedBytes(),
@@ -108,17 +114,31 @@ export class DownloadManager {
     }))
   }
 
-  finished(): number {
-    return this.entries.filter((e) => e.state !== 'progressing').length
+  private of(ses: Session): Entry[] {
+    return this.entries.filter((e) => e.ses === ses)
   }
 
-  act(a: DownloadAction): void {
+  /** A private window closed. What is still running moves to the normal windows, where it can be stopped. */
+  closed(ses: Session, normal: Session): void {
+    this.entries = this.entries.filter((e) => e.ses !== ses || e.state === 'progressing')
+    for (const e of this.of(ses)) {
+      e.ses = normal
+      e.leftover = true
+    }
+    this.notify()
+  }
+
+  finished(ses: Session): number {
+    return this.of(ses).filter((e) => e.state !== 'progressing').length
+  }
+
+  act(ses: Session, a: DownloadAction): void {
     if (a.type === 'clear') {
-      this.entries = this.entries.filter((e) => e.state === 'progressing')
+      this.entries = this.entries.filter((e) => e.ses !== ses || e.state === 'progressing')
       this.notify()
       return
     }
-    const e = this.entries.find((x) => x.id === a.id)
+    const e = this.of(ses).find((x) => x.id === a.id)
     if (!e) return
     if (a.type === 'open' && e.state === 'completed') void this.open(e)
     else if (a.type === 'show') shell.showItemInFolder(e.path)
@@ -151,7 +171,7 @@ export class DownloadManager {
     if (this.timer) return
     this.timer = setTimeout(() => {
       this.timer = null
-      this.onChange(this.list())
+      this.onChange()
     }, 100)
   }
 }

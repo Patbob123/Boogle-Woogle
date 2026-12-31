@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { FiltersEngine, Request, type RequestType } from '@ghostery/adblocker'
 import type { Session, WebContents } from 'electron'
@@ -63,14 +63,20 @@ export class Adblock {
   constructor(
     private readonly file: string,
     private readonly build: () => Promise<Uint8Array>,
+    /** What an older boogle saved. Used until there is a new one, which happens right away. */
+    private readonly old?: string,
   ) {}
 
   /** Load the engine saved by an earlier run. Fast enough (about 12 ms) to wait for at startup. */
   async load(): Promise<void> {
-    try {
-      this.engine = FiltersEngine.deserialize(new Uint8Array(await readFile(this.file)))
-    } catch {
-      // Not there yet, or written by another version of the library: refresh() replaces it.
+    for (const file of [this.file, this.old]) {
+      if (!file) continue
+      try {
+        this.engine = FiltersEngine.deserialize(new Uint8Array(await readFile(file)))
+        return
+      } catch {
+        // Not there yet, or written by another version of the library: refresh() replaces it.
+      }
     }
   }
 
@@ -92,6 +98,7 @@ export class Adblock {
       // Write beside it and rename, so a crash never leaves half a file.
       await writeFile(`${this.file}.new`, bytes)
       await rename(`${this.file}.new`, this.file)
+      if (this.old) await rm(this.old, { force: true })
     } catch (e) {
       console.warn('Filter lists were not updated:', e instanceof Error ? e.message : e)
     }

@@ -53,7 +53,7 @@ import { engineSuggestions, localSuggestions } from './suggest'
 import type { Command } from './tabs/shortcuts'
 import { TabManager } from './tabs/tab-manager'
 import { type Theme, themeCss, themeVars } from './theme'
-import { isExtensionPage, isLoadable, NEWTAB_URL, searchUrl } from './url'
+import { isExtensionPage, isLoadable, NEWTAB_URL, resolveInput, searchUrl } from './url'
 
 export interface WindowDeps {
   profile: Profile
@@ -66,7 +66,7 @@ export interface WindowDeps {
   theme: () => Theme
   /** Set for a private window: the name of its in-memory session partition. */
   partition?: string
-  downloads: () => DownloadInfo[]
+  downloads: (ses: Session) => DownloadInfo[]
   saveAs: (wc: WebContents, url: string, page: string) => void
   newWindow: (opts?: { private: boolean }) => void
   onClosed: (w: BrowserWindowController) => void
@@ -185,7 +185,7 @@ export class BrowserWindowController {
     wc.on('did-finish-load', () => {
       this.sendLayout()
       this.send(Channel.tabsState, this.tabs.state())
-      this.send(Channel.downloadsState, deps.downloads())
+      this.send(Channel.downloadsState, deps.downloads(this.session))
       this.sendQuestion()
       void this.sendButtons()
       this.profileChanged()
@@ -442,10 +442,22 @@ export class BrowserWindowController {
   }
 
   launcherAction(a: LauncherAction): void {
-    const { launcher } = this.deps.profile
+    const { launcher, bookmarks } = this.deps.profile
     if (a.type === 'add') {
       const tab = this.tabs.page(a.tab)
-      if (tab && isLoadable(tab.url)) launcher.add(tab.title || tab.url, tab.url, tab.icon)
+      if (tab && isLoadable(tab.url))
+        launcher.add(tab.title || tab.url, tab.url, tab.icon, a.before)
+      return
+    }
+    if (a.type === 'addBookmark') {
+      const b = bookmarks.get(a.id)
+      for (const { title, url } of b?.url === null ? bookmarks.children(b.id) : b ? [b] : [])
+        if (url && isLoadable(url)) launcher.add(title || url, url, null, a.before)
+      return
+    }
+    if (a.type === 'addUrl') {
+      const url = resolveInput(a.url)
+      if (url && isLoadable(url)) launcher.add(a.title || url, url)
       return
     }
     const item = launcher.get(a.id)
@@ -460,6 +472,9 @@ export class BrowserWindowController {
         else this.tabs.navigate(item.url)
         break
       }
+      case 'remove':
+        launcher.remove(a.id)
+        break
       case 'place':
         launcher.place(a.id, a.before)
         break
@@ -658,6 +673,7 @@ export class BrowserWindowController {
       menuOpacity: settings.menuOpacity,
       menuBlur: settings.menuBlur,
       compact: this.sentCompact,
+      compactOn: this.deps.profile.settings.get().compact,
       zen: this.zen,
       updateReady: this.deps.engine().next !== null,
       previews: settings.tabPreviews,

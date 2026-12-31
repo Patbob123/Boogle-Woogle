@@ -102,7 +102,8 @@ export function showContextMenu(wc: WebContents, p: ContextMenuParams, deps: Men
     model.map((e) =>
       'separator' in e
         ? { type: 'separator' as const }
-        : { label: e.label, enabled: e.enabled ?? true, click: () => run(e) },
+        : // A single & would mark a letter for the keyboard, and not show.
+          { label: e.label.replaceAll('&', '&&'), enabled: e.enabled ?? true, click: () => run(e) },
     ),
   )
   if (deps.extra.length) {

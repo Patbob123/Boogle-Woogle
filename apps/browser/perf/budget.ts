@@ -251,12 +251,12 @@ function makeHome(): string {
   const home = mkdtempSync(join(tmpdir(), 'boogle-perf-'))
   const dir = join(home, '.config', 'boogle')
   mkdirSync(dir, { recursive: true })
-  const real = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'boogle/adblock.bin')
+  const real = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'boogle/adblock-2.bin')
   // Either way the file is new, so boogle doesn't download lists while being measured.
-  if (existsSync(real)) copyFileSync(real, join(dir, 'adblock.bin'))
+  if (existsSync(real)) copyFileSync(real, join(dir, 'adblock-2.bin'))
   else {
     console.warn('No filter lists in your profile: measuring with an almost empty one.')
-    writeFileSync(join(dir, 'adblock.bin'), FiltersEngine.parse('/ads.js$script').serialize())
+    writeFileSync(join(dir, 'adblock-2.bin'), FiltersEngine.parse('/ads.js$script').serialize())
   }
   return home
 }

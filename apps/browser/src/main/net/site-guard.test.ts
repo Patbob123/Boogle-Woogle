@@ -1,7 +1,8 @@
 import type { WebContents } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isLocalHost } from '../url'
 import { DangerList, parseHosts } from './danger-list'
-import { isInsecure, isLocalHost, SiteGuard } from './site-guard'
+import { isInsecure, SiteGuard } from './site-guard'
 
 const list = async (hosts: string[]) => {
   const danger = new DangerList('/nowhere', async () => new Response(''))

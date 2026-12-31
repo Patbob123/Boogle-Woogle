@@ -9,9 +9,17 @@ let {
   zoom,
   bookmarksBar,
   updateReady,
-}: { zoom: number; bookmarksBar: boolean; updateReady: boolean } = $props()
+  compact,
+  zen,
+}: {
+  zoom: number
+  bookmarksBar: boolean
+  updateReady: boolean
+  compact: boolean
+  zen: boolean
+} = $props()
 
-type Item = { icon: IconName; label: string; keys?: string; run: MenuCommand }
+type Item = { icon: IconName; label: string; keys?: string; run: MenuCommand; on?: boolean }
 const groups = $derived<Item[][]>([
   [
     { icon: 'newTab', label: 'New tab', keys: 'Ctrl+T', run: 'newTab' },
@@ -42,8 +50,8 @@ const groups = $derived<Item[][]>([
       keys: 'Ctrl+Shift+B',
       run: 'bookmarksBar',
     },
-    { icon: 'compact', label: 'Compact mode', keys: 'Ctrl+Alt+C', run: 'compact' },
-    { icon: 'zen', label: 'Zen Mode', keys: 'Ctrl+Alt+Z', run: 'zen' },
+    { icon: 'compact', label: 'Compact mode', keys: 'Ctrl+Alt+C', run: 'compact', on: compact },
+    { icon: 'zen', label: 'Zen Mode', keys: 'Ctrl+Alt+Z', run: 'zen', on: zen },
     { icon: 'split', label: 'Split view', keys: 'Ctrl+Alt+S', run: 'split' },
   ],
   [
@@ -72,8 +80,8 @@ function keyboard(menu: HTMLElement) {
 </script>
 
 {#snippet line(item: Item)}
-  <button class="item" role="menuitem" onclick={() => run(item.run)}>
-    <Icon name={item.icon} /><span>{item.label}</span>{#if item.keys}<kbd>{item.keys}</kbd>{/if}
+  <button class="item" class:on={item.on} role={item.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={item.on} onclick={() => run(item.run)}>
+    <Icon name={item.icon} /><span>{item.label}</span>{#if item.on}<small>On</small>{/if}{#if item.keys}<kbd>{item.keys}</kbd>{/if}
   </button>
 {/snippet}
 
@@ -106,6 +114,14 @@ function keyboard(menu: HTMLElement) {
 {/if}
 
 <style>
+  .on > :global(svg),
+  .on small {
+    color: var(--accent);
+  }
+  .on small {
+    font-size: 11px;
+    font-weight: 600;
+  }
   .menu {
     position: fixed;
     top: var(--pop-top, 72px);

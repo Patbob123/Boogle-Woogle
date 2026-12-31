@@ -65,8 +65,7 @@ export async function engineSuggestions(
     // All four answer in the OpenSearch shape: [query, [suggestion, ...], ...]
     const body: unknown = await res.json()
     const list = Array.isArray(body) && Array.isArray(body[1]) ? (body[1] as unknown[]) : []
-    return list
-      .filter((s): s is string => typeof s === 'string')
+    return [...new Set(list.filter((s): s is string => typeof s === 'string'))]
       .slice(0, 5)
       .map((s) => ({ kind: 'search', title: s, url: '' }))
   } catch {

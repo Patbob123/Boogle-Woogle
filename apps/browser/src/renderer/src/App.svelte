@@ -52,6 +52,7 @@ let layout = $state<WindowLayout>({
   menuOpacity: 100,
   menuBlur: 0,
   compact: false,
+  compactOn: false,
   zen: null,
   updateReady: false,
   previews: false,
@@ -301,6 +302,7 @@ $effect(() => {
       ondblclick={() => window.boogle.tabAction({ type: 'splitRatio', id: split.left, ratio: 0.5 })}
     ></div>
   {/if}
+  {#if layout.compact && !peek}<div class="handle"></div>{/if}
   <div class="bars">
     <header class="top">
       {#if layout.buttons.shown.length}
@@ -381,6 +383,13 @@ $effect(() => {
             {#if b.badge}<span class="count" style:background={b.badgeColor}>{b.badge}</span>{/if}
           </button>
         {/each}
+        {#if layout.compactOn}
+          <button
+            class="menu-btn star on"
+            aria-label="Compact mode is on"
+            title="Compact mode is on: the bars hide on websites. Click to turn it off (Ctrl+Alt+C)"
+            onclick={() => window.boogle.menuCommand('compact')}><Icon name="compact" /></button>
+        {/if}
         <Downloads list={downloads} />
         <button
           class="menu-btn"
@@ -396,7 +405,7 @@ $effect(() => {
       </div>
     </div>
     {#if layout.zen}
-      <Launcher items={launcher} tabs={tabsState.tabs} {active} />
+      <Launcher items={launcher} tabs={tabsState.tabs} bookmarks={bar.items} {active} />
     {/if}
     {#if bar.visible}
       <Bookmarks items={bar.items} />
@@ -412,7 +421,7 @@ $effect(() => {
     </div>
   {/if}
   <BookmarkEditor />
-  <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} />
+  <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} compact={layout.compactOn} zen={layout.zen !== null} />
   <Cleaner tabs={tabsState.tabs} isPrivate={layout.private} />
   <TabPreview tabs={tabsState.tabs} shown={cards.map((c) => c.tab?.id)} zen={layout.zen} {width} {height} />
   <SiteInfo blocked={active?.blocked ?? 0} />
@@ -571,6 +580,28 @@ $effect(() => {
   }
   .compact.peek .bars {
     animation: drop 0.13s ease-out;
+  }
+  /* Where the hidden bars are: in the gap between the page and the window's edge. */
+  .handle {
+    position: fixed;
+    top: 2px;
+    left: calc(50% - 32px);
+    width: 64px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--accent) 80%, transparent);
+    pointer-events: none;
+  }
+  .zen .handle {
+    top: calc(50% - 32px);
+    right: 2px;
+    left: auto;
+    width: 4px;
+    height: 64px;
+  }
+  .zen.left .handle {
+    right: auto;
+    left: 2px;
   }
   @keyframes drop {
     from { transform: translateY(-100%); }
