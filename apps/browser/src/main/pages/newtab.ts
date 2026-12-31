@@ -93,8 +93,10 @@ $('sleep').onclick = (e) => run(e.currentTarget, $('said'), 'memory.sleep')
 $('clean').onclick = (e) => run(e.currentTarget, $('cleaned'), 'memory.clean', { level: level() })
 for (const l of document.querySelectorAll('[name=level]')) l.onchange = () => info && draw()
 panel.addEventListener('toggle', (e) => { if (e.newState === 'open') { $('cleaned').textContent = ''; refresh() } })
-document.addEventListener('visibilitychange', refresh)
-refresh()
+// Measuring keeps boogle busy for a moment, so the page is drawn first.
+const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 250) }
+document.addEventListener('visibilitychange', later)
+later()
 `
 
 const hash = (script: string) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`

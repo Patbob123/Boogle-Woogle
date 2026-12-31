@@ -2254,17 +2254,15 @@ test('text dragged from a page to the bars is searched for, in this tab or a new
       const dataTransfer = new DataTransfer()
       dataTransfer.setData('text/plain', 'x')
       const clientX = window.innerWidth - 3
-      document
-        .querySelector('.frame')
-        ?.dispatchEvent(
-          new DragEvent('dragover', {
-            dataTransfer,
-            bubbles: true,
-            cancelable: true,
-            clientX,
-            clientY: 300,
-          }),
-        )
+      document.querySelector('.frame')?.dispatchEvent(
+        new DragEvent('dragover', {
+          dataTransfer,
+          bubbles: true,
+          cancelable: true,
+          clientX,
+          clientY: 300,
+        }),
+      )
     })
     await expect(ui.locator('.frame.peek')).toHaveCount(1)
   } finally {
@@ -3391,6 +3389,8 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     const preview = ui.getByRole('tooltip')
     await go(ui, `${site}/one`)
     await expect(tabs.first()).toContainText('page /one')
+    // Its picture is taken a moment after it has loaded, if it is still on screen.
+    await ui.waitForTimeout(1200)
     await ui.getByLabel('New tab').click()
     await go(ui, `${other}/two`)
     await expect(tabs.last()).toContainText('page /two')
