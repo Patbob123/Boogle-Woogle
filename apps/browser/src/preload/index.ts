@@ -8,6 +8,7 @@ import {
   type FindResult,
   type LauncherItem,
   type PermissionPrompt,
+  type Preset,
   type Question,
   type TabsState,
   type WindowLayout,
@@ -58,10 +59,9 @@ const api: BoogleApi = {
   getTabPreview: (id) => ipcRenderer.invoke(Channel.tabPreview, id),
   onLauncher: (cb) => listen<LauncherItem[]>(Channel.launcherState, cb),
   launcherAction: (action) => ipcRenderer.send(Channel.launcherAction, action),
-  onCleanerOpen: (cb) => listen<void>(Channel.cleanerOpen, () => cb()),
-  getCleanerInfo: () => ipcRenderer.invoke(Channel.cleanerInfo),
-  clean: (level) => ipcRenderer.invoke(Channel.cleanerRun, level),
-  sleepTabs: () => ipcRenderer.invoke(Channel.cleanerSleep),
+  onPresets: (cb) => listen<Preset[]>(Channel.presetsState, cb),
+  presetAction: (action) => ipcRenderer.send(Channel.presetAction, action),
+  onPresetsOpen: (cb) => listen<void>(Channel.presetsOpen, () => cb()),
   onFocusOmnibox: (cb) => listen<void>(Channel.focusOmnibox, () => cb()),
 }
 

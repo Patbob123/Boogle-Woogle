@@ -1,6 +1,7 @@
 import { totalmem } from 'node:os'
-import type { CleanerInfo, CleanLevel } from '@boogle/protocol'
+import type { CleanLevel, MemoryAction, MemoryInfo } from '@boogle/protocol'
 import type { Session } from 'electron'
+import { formatBytes } from '../format'
 import type { AskUser } from './external'
 import { processMemory } from './memory'
 import type { Profile } from './profile'
@@ -14,19 +15,78 @@ export interface CleanerDeps {
   tabs: TabManager
   downloads: { finished(): number; clear(): void }
   ask: AskUser
+  /** Put idle tabs of all windows to sleep; returns how many. */
+  sleep(): Promise<number>
 }
 
-export async function cleanerInfo(d: CleanerDeps): Promise<CleanerInfo> {
+const count = (n: number, one: string, many: string) =>
+  `${n.toLocaleString('en')} ${n === 1 ? one : many}`
+
+export async function memoryInfo(d: CleanerDeps, all: boolean): Promise<MemoryInfo> {
   const processes = await processMemory()
+  const used = [...processes.values()].reduce((a, b) => a + b, 0)
+  const info: MemoryInfo = {
+    used: formatBytes(used),
+    computer: formatBytes(totalmem()),
+    share: Math.min(1, used / totalmem()),
+    tabs: d.tabs
+      .memory(processes)
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, 5)
+      .flatMap(({ id, bytes }) => {
+        const tab = d.tabs.page(id)
+        return tab
+          ? [{ id, title: tab.title || 'New tab', icon: tab.icon, size: formatBytes(bytes) }]
+          : []
+      }),
+  }
+  if (!all) return info
   const [cache, cookies] = await Promise.all([d.session.getCacheSize(), d.session.cookies.get({})])
-  return {
-    memory: [...processes.values()].reduce((a, b) => a + b, 0),
-    computer: totalmem(),
-    tabs: d.tabs.memory(processes).sort((a, b) => b.bytes - a.bytes),
-    cache,
-    cookies: cookies.length,
-    history: d.profile?.history.count() ?? null,
-    downloads: d.downloads.finished(),
+  info.parts = [
+    { level: 'min', name: 'Saved files (cache)', size: formatBytes(cache) },
+    {
+      level: 'min',
+      name: 'List of downloads',
+      size: count(d.downloads.finished(), 'entry', 'entries'),
+    },
+    {
+      level: 'max',
+      name: 'Cookies and site data',
+      size: count(cookies.length, 'cookie', 'cookies'),
+    },
+  ]
+  if (d.profile)
+    info.parts.splice(2, 0, {
+      level: 'med',
+      name: 'History',
+      size: count(d.profile.history.count(), 'visit', 'visits'),
+    })
+  return info
+}
+
+/** Does what the memory card asks for. The answer goes to the page as JSON. */
+export async function runMemoryAction(
+  d: CleanerDeps,
+  a: MemoryAction,
+): Promise<MemoryInfo | { said: string }> {
+  switch (a.action) {
+    case 'memory.info':
+      return memoryInfo(d, a.all)
+    case 'memory.tab':
+      d.tabs.activate(a.id)
+      return { said: '' }
+    case 'memory.sleep': {
+      const n = await d.sleep()
+      return {
+        said: n
+          ? `Put ${count(n, 'tab', 'tabs')} to sleep.`
+          : 'No tab could sleep: they are in use, pinned, or have something unsaved.',
+      }
+    }
+    case 'memory.clean': {
+      const freed = await clean(d, a.level)
+      return { said: freed === null ? '' : `Done. Freed ${formatBytes(freed)} of saved files.` }
+    }
   }
 }
 

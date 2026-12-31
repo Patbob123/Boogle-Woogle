@@ -7,6 +7,7 @@ import type {
   LauncherItem,
   NavAction,
   PermissionPrompt,
+  Preset,
   Question as QuestionInfo,
   TabsState,
   WindowLayout,
@@ -18,14 +19,15 @@ import { splitCards } from '../../split'
 import AppMenu from './AppMenu.svelte'
 import BookmarkEditor from './BookmarkEditor.svelte'
 import Bookmarks from './Bookmarks.svelte'
-import Cleaner from './Cleaner.svelte'
 import Downloads from './Downloads.svelte'
 import { tintPath } from './display'
 import FindBar from './FindBar.svelte'
 import { dropFrost, frost, takeFrost } from './frost'
+import { letGo, pressed } from './held'
 import Icon from './Icon.svelte'
 import Launcher from './Launcher.svelte'
 import Omnibox from './Omnibox.svelte'
+import Presets from './Presets.svelte'
 import Question from './Question.svelte'
 import SiteInfo from './SiteInfo.svelte'
 import TabPreview from './TabPreview.svelte'
@@ -61,6 +63,7 @@ let layout = $state<WindowLayout>({
 let question = $state<QuestionInfo | null>(null)
 let prompt = $state<PermissionPrompt | null>(null)
 let launcher = $state<LauncherItem[]>([])
+let presets = $state.raw<Preset[]>([])
 let downloads = $state<DownloadInfo[]>([])
 let buttons = $state<ExtensionButton[]>([])
 let omnibox = $state<{ focus(): void }>()
@@ -96,8 +99,11 @@ $effect(() => {
     window.boogle.onLauncher((l) => {
       launcher = l
     }),
-    window.boogle.onCleanerOpen(() => {
-      ui.popover = 'cleaner'
+    window.boogle.onPresets((p) => {
+      presets = p
+    }),
+    window.boogle.onPresetsOpen(() => {
+      ui.popover = ui.popover === 'presets' ? null : 'presets'
     }),
     window.boogle.onDownloadsOpen(() => {
       ui.popover = 'downloads'
@@ -124,9 +130,11 @@ const cardSides = $derived({
 // they are in use. The page is covered as long as they show, so every mouse move arrives here.
 let hover = $state(false)
 let hideTimer: ReturnType<typeof setTimeout> | undefined
-const peek = $derived(layout.compact && (hover || ui.editing || ui.finding || ui.popover !== null))
+const peek = $derived(
+  layout.compact && (hover || ui.editing || ui.finding || ui.popover !== null || ui.moving),
+)
 /** How far a point is from the edge the bars are on. */
-function fromEdge(e: PointerEvent): number {
+function fromEdge(e: MouseEvent): number {
   if (!layout.zen) return e.clientY
   return layout.zen === 'left' ? e.clientX : width - 1 - e.clientX
 }
@@ -143,11 +151,69 @@ function mouseAt(distance: number) {
     }, 150)
   }
 }
+// Text or a link dragged from a page: the address bar opens it in this tab, the rest of the bars in a new one.
+let dropping = $state<'here' | 'new' | null>(null)
+$effect(() => {
+  // Bookmarks and launcher buttons are dragged too, and fields take text themselves.
+  let own = false
+  const placeOf = (e: DragEvent): typeof dropping => {
+    const types = e.dataTransfer?.types ?? []
+    if (own || !types.some((t) => t === 'text/plain' || t === 'text/uri-list')) return null
+    const at = e.target instanceof Element ? e.target : null
+    if (at?.closest('.omnibox')) return 'here'
+    return at?.closest('.bars') && !at.closest('input') ? 'new' : null
+  }
+  const over = (e: DragEvent) => {
+    if (!own) mouseAt(fromEdge(e))
+    dropping = placeOf(e)
+    if (!dropping) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+  const drop = (e: DragEvent) => {
+    const place = placeOf(e)
+    dropping = null
+    if (!place) return
+    e.preventDefault()
+    e.stopPropagation()
+    const get = (type: string) => e.dataTransfer?.getData(type).trim() ?? ''
+    const link = get('text/uri-list')
+      .split(/[\r\n]+/)
+      .find((l) => /^https?:/i.test(l))
+    const text = (link ?? get('text/plain')).slice(0, 8192)
+    if (text) window.boogle.tabAction({ type: 'drop', text, here: place === 'here' })
+  }
+  const leave = (e: DragEvent) => {
+    if (e.relatedTarget) return
+    dropping = null
+    if (!own) mouseAt(Infinity)
+  }
+  const start = () => {
+    own = true
+  }
+  const end = () => {
+    own = false
+  }
+  const listeners = { dragover: over, drop, dragleave: leave, dragstart: start, dragend: end }
+  const all = Object.entries(listeners) as [string, EventListener][]
+  for (const [type, run] of all) window.addEventListener(type, run, true)
+  return () => {
+    for (const [type, run] of all) window.removeEventListener(type, run, true)
+  }
+})
 const card = $derived({
   x: cardSides.left,
   y: cardTop,
   width: width - cardSides.left - cardSides.right,
   height: height - cardTop - 8,
+})
+/** The presets are where the page is, but never under the bars: tabs are dragged from there. */
+const presetsAt = $derived.by(() => {
+  const left = layout.zen === 'left' ? SIDEBAR : 8
+  const right = layout.zen === 'right' ? SIDEBAR : 8
+  const top = (layout.zen ? 8 : barsBottom) + (prompt ? 38 : 0)
+  return { x: left, y: top, width: width - left - right, height: height - top - 8 }
 })
 const split = $derived(tabsState.split)
 const cards = $derived(
@@ -170,8 +236,12 @@ $effect(() => {
   if (!split) onGap = resizing = false
 })
 function resize(e: PointerEvent) {
-  if (!(e.buttons & 1)) resizing = false
   if (!resizing || !split) return
+  if (!(e.buttons & 1)) {
+    if (letGo(e)) resizing = false
+    return
+  }
+  letGo(e)
   const share = (e.clientX - card.x - 4) / (card.width - 8)
   const ratio = Math.min(0.8, Math.max(0.2, share))
   window.boogle.tabAction({ type: 'splitRatio', id: split.left, ratio })
@@ -228,9 +298,10 @@ function showReload() {
 
 // Tell main whether a popover or the compact bars are open so it can raise this UI above the page.
 $effect(() => {
-  window.boogle.setOverlay(
-    ui.popover !== null || ui.preview !== null || peek || onGap || resizing || question !== null,
-  )
+  const above =
+    ui.popover !== null || ui.preview !== null || peek || onGap || resizing || question !== null
+  // Changing it while the mouse is down would end the drag that may be going on.
+  if (!ui.holding) window.boogle.setOverlay(above)
 })
 // Frosted popovers need a picture of what is behind them.
 const frosted = $derived(layout.menuOpacity < 100 && (ui.popover !== null || question !== null))
@@ -263,7 +334,10 @@ $effect(() => {
 
 {#if question}<Question {question} square={layout.fullscreen || layout.maximized} />{/if}
 
-<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && (ui.popover = null)} onblur={() => (ui.popover = null)} onpointermove={(e) => {
+<svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && !ui.moving && (ui.popover = null)} onblur={() => {
+  // Presets are edited with other windows at hand.
+  if (ui.popover !== 'presets') ui.popover = null
+}} onpointermove={(e) => {
   mouseAt(fromEdge(e))
   resize(e)
 }} onpointerup={() => (resizing = false)} />
@@ -272,7 +346,7 @@ $effect(() => {
   onGap = false
 }} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
+<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null || ui.moving} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
   <div class="tint" style:clip-path={tintPath(width, height, holes)}></div>
   {#if layout.zen}
     <!-- The new tab page draws the same scene in the same place, so the two look like one. -->
@@ -295,6 +369,7 @@ $effect(() => {
       style:height="{card.height}px"
       onpointerdown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
+        pressed(e)
         resizing = true
       }}
       onpointerenter={() => (onGap = true)}
@@ -303,7 +378,7 @@ $effect(() => {
     ></div>
   {/if}
   {#if layout.compact && !peek}<div class="handle"></div>{/if}
-  <div class="bars">
+  <div class="bars" class:dropping={dropping === 'new'}>
     <header class="top">
       {#if layout.buttons.shown.length}
         <div class="controls {layout.buttons.style} {layout.buttons.side}" class:colours={layout.buttons.colours}>
@@ -342,7 +417,7 @@ $effect(() => {
           oncontextmenu={(e) => (e.preventDefault(), showReload())}
           onclick={(e) => press(e, active?.loading ? 'stop' : 'reload')}><Icon name={active?.loading ? 'close' : 'reload'} /></button>
       </div>
-      <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active ? active.blocked : 0} loading={active?.loading ?? false} />
+      <Omnibox bind:this={omnibox} url={active?.url ?? ''} blocked={active ? active.blocked : 0} loading={active?.loading ?? false} {dropping} />
       <div class="right">
         {#if layout.private}<span class="badge">Private</span>{/if}
         {#if active && active.reader !== 'no'}
@@ -390,6 +465,16 @@ $effect(() => {
             title="Compact mode is on: the bars hide on websites. Click to turn it off (Ctrl+Alt+C)"
             onclick={() => window.boogle.menuCommand('compact')}><Icon name="compact" /></button>
         {/if}
+        <button
+          class="menu-btn"
+          aria-label="Presets"
+          title="Presets: tabs you open together (Ctrl+Alt+P)"
+          aria-haspopup="dialog"
+          aria-expanded={ui.popover === 'presets'}
+          onclick={(e) => {
+            e.stopPropagation()
+            ui.popover = ui.popover === 'presets' ? null : 'presets'
+          }}><Icon name="presets" /></button>
         <Downloads list={downloads} />
         <button
           class="menu-btn"
@@ -420,9 +505,9 @@ $effect(() => {
       <button aria-label="Not now" onclick={() => window.boogle.answerPermission({ id: p.id, answer: 'dismiss' })}>×</button>
     </div>
   {/if}
+  {#if ui.popover === 'presets'}<Presets {presets} at={presetsAt} vertical={layout.zen !== null} />{/if}
   <BookmarkEditor />
   <AppMenu zoom={active?.zoom ?? 100} bookmarksBar={bar.visible} updateReady={layout.updateReady} compact={layout.compactOn} zen={layout.zen !== null} />
-  <Cleaner tabs={tabsState.tabs} isPrivate={layout.private} />
   <TabPreview tabs={tabsState.tabs} shown={cards.map((c) => c.tab?.id)} zen={layout.zen} {width} {height} />
   <SiteInfo blocked={active?.blocked ?? 0} />
   {#if ui.popover === 'reload'}
@@ -560,7 +645,7 @@ $effect(() => {
   .toolbar :global(input) {
     -webkit-app-region: no-drag;
   }
-  /* Drag areas swallow clicks, and a click outside has to close the popover. */
+  /* Drag areas swallow clicks, and a click outside has to close the popover. Tabs being moved need the mouse too. */
   .frame:is(.popover, .compact) :is(.top, .toolbar, :global(.bookmarks)) {
     -webkit-app-region: no-drag;
   }
@@ -580,6 +665,11 @@ $effect(() => {
   }
   .compact.peek .bars {
     animation: drop 0.13s ease-out;
+  }
+  /* Text is dragged over them: it opens in a new tab. */
+  .dropping :global(.strip) {
+    border-radius: var(--radius-card);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
   }
   /* Where the hidden bars are: in the gap between the page and the window's edge. */
   .handle {

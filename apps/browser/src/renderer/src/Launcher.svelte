@@ -21,20 +21,19 @@ let {
 const act = window.boogle.launcherAction
 const here = $derived(hostOf(active?.url ?? ''))
 
-// --- dragging: its own buttons to another place, and tabs and bookmarks into it ---
+// --- dragging: its own buttons to another place, and bookmarks into it. TabStrip drops tabs here. ---
 let dragged = $state<number | null>(null)
 let target = $state<number | null>(null)
-const incoming = $derived(ui.dragTab !== null || ui.dragBookmark !== null)
+const incoming = $derived(ui.dragBookmark !== null)
 
 function drop(e: DragEvent, item?: LauncherItem) {
   e.preventDefault()
   e.stopPropagation()
-  const { dragTab: tab, dragBookmark: bookmark } = ui
+  const { dragBookmark: bookmark } = ui
   const id = dragged
   const before = item?.id ?? null
-  dragged = target = ui.dragTab = ui.dragBookmark = null
-  if (tab !== null) act({ type: 'add', tab, before })
-  else if (bookmark !== null) act({ type: 'addBookmark', id: bookmark, before })
+  dragged = target = ui.dragBookmark = null
+  if (bookmark !== null) act({ type: 'addBookmark', id: bookmark, before })
   if (id === null || !item || id === item.id) return
   // It takes the other one's place, so on the way back it goes behind it.
   const from = items.findIndex((x) => x.id === id)
@@ -123,7 +122,7 @@ const focus = (e: HTMLElement) => e.focus()
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="launcher"
-  class:ready={incoming}
+  class:ready={incoming || ui.dragTab !== null}
   ondragover={(e) => (dragged !== null || incoming) && e.preventDefault()}
   ondrop={(e) => drop(e)}
 >
@@ -131,7 +130,8 @@ const focus = (e: HTMLElement) => e.focus()
     <button
       class="site"
       class:active={hostOf(l.url) === here}
-      class:onto={target === l.id && dragged !== l.id}
+      class:onto={(target === l.id && dragged !== l.id) || ui.overLauncher?.site === l.id}
+      data-site={l.id}
       title={l.title}
       aria-label={l.title}
       draggable="true"

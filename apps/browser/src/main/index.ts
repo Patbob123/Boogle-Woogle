@@ -2,7 +2,6 @@ import { join } from 'node:path'
 import {
   BookmarkAction,
   Channel,
-  CleanLevel,
   DownloadAction,
   ExtensionClick,
   FindAction,
@@ -13,6 +12,7 @@ import {
   NavAction,
   NavigateRequest,
   PermissionAnswer,
+  PresetAction,
   QuestionAnswer,
   SiteAction,
   SuggestRequest,
@@ -33,7 +33,7 @@ import {
   type WebContents,
 } from 'electron'
 import { z } from 'zod'
-import { type CleanerDeps, clean, cleanerInfo } from './cleaner'
+import { type CleanerDeps, runMemoryAction } from './cleaner'
 import { DownloadManager } from './downloads/download-manager'
 import { type BrowserHooks, ExtensionHost } from './extensions/host'
 import { ExtensionStore } from './extensions/store'
@@ -59,7 +59,7 @@ import { ArticleStore } from './reader/reader'
 import { MENU } from './tabs/shortcuts'
 import { ZoomStore } from './tabs/zoom'
 import { ThemeSource } from './theme'
-import { NEWTAB_URL, resolveInput } from './url'
+import { NEWTAB_URL, resolveDrop, resolveInput } from './url'
 import { BrowserWindowController } from './window'
 
 // Run natively on Wayland when available, X11 otherwise.
@@ -136,6 +136,13 @@ function setUpSession(ses: Session, sessionProfile: Profile): Filters {
     articles,
     () => theme.get(),
     () => engine.get(),
+    async (a) => {
+      // The page can't say which window it is in, but it is one the user is in.
+      const own = [...windows].filter((w) => w.session === ses)
+      const w =
+        own.find((x) => x.win.isFocused()) ?? own.find((x) => x === lastFocused) ?? own.at(-1)
+      return w ? runMemoryAction(cleanerFor(w), a) : null
+    },
   )
   const guard = new SiteGuard({
     danger,
@@ -239,7 +246,7 @@ async function burn(): Promise<void> {
       icon: 'fire',
       title: 'Burn everything?',
       detail:
-        'This closes all tabs and windows, also private ones, and erases your history, cookies, cache, site permissions and list of downloads. You will be signed out everywhere. It can’t be undone.\n\nBookmarks, settings, extensions, zoom and CSS per site, and the files you downloaded stay.',
+        'This closes all tabs and windows, also private ones, and erases your history, cookies, cache, site permissions and list of downloads. You will be signed out everywhere. It can’t be undone.\n\nBookmarks, presets, settings, extensions, zoom and CSS per site, and the files you downloaded stay.',
       buttons: [{ label: 'Cancel' }, { label: 'Burn', look: 'danger' }],
     })
     if (answer !== 1) return
@@ -350,14 +357,17 @@ handle(Channel.tabAction, TabAction, (w, a) => {
     case 'new':
       t.create()
       break
+    case 'drop':
+      t.openDropped(resolveDrop(a.text, profile.settings.get().searchEngine), a.here)
+      break
     case 'close':
       t.close(a.id)
       break
     case 'activate':
       t.activate(a.id)
       break
-    case 'move':
-      t.move(a.id, a.index)
+    case 'place':
+      t.place(a.id, a.before, a.group)
       break
     case 'pin':
       t.pin(a.id, a.pinned)
@@ -398,6 +408,9 @@ handle(Channel.tabAction, TabAction, (w, a) => {
     case 'ungroup':
       t.ungroup(a.group)
       break
+    case 'groupPlace':
+      t.placeGroup(a.group, a.before)
+      break
     case 'groupClose':
       t.closeGroup(a.group)
       break
@@ -419,6 +432,7 @@ ipcMain.handle(Channel.backdrop, (event) => from(event)?.tabs.pictures() ?? [])
 ipcMain.handle(Channel.siteInfo, (event) => from(event)?.siteInfo() ?? null)
 handle(Channel.tabPictures, z.undefined(), (w) => void w.tabs.takePictures())
 handle(Channel.launcherAction, LauncherAction, (w, a) => w.launcherAction(a))
+handle(Channel.presetAction, PresetAction, (w, a) => w.presetAction(a))
 ipcMain.handle(Channel.tabPreview, (event, payload: unknown) => {
   const id = z.number().int().safeParse(payload)
   return (id.success && from(event)?.tabs.preview(id.data)) || null
@@ -433,20 +447,10 @@ const cleanerFor = (w: BrowserWindowController): CleanerDeps => ({
     clear: () => downloads.act(w.session, { type: 'clear', id: 0 }),
   },
   ask: (q) => w.ask(q),
-})
-ipcMain.handle(Channel.cleanerInfo, (event) => {
-  const w = from(event)
-  return w ? cleanerInfo(cleanerFor(w)) : null
-})
-ipcMain.handle(Channel.cleanerRun, (event, payload: unknown) => {
-  const w = from(event)
-  const level = CleanLevel.safeParse(payload)
-  return w && level.success ? clean(cleanerFor(w), level.data) : null
-})
-ipcMain.handle(Channel.cleanerSleep, async (event) => {
-  if (!from(event)) return 0
-  const slept = await Promise.all([...windows].map((w) => w.tabs.sleepNow()))
-  return slept.reduce((a, b) => a + b, 0)
+  sleep: async () => {
+    const slept = await Promise.all([...windows].map((x) => x.tabs.sleepNow()))
+    return slept.reduce((a, b) => a + b, 0)
+  },
 })
 handle(Channel.menuCommand, MenuCommand, (w, c) => w.runCommand(MENU[c]))
 handle(Channel.overlay, z.boolean(), (w, open) => w.setOverlay(open))

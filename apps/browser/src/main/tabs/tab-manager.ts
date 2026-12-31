@@ -6,6 +6,7 @@ import {
   type HistoryEntry,
   type MailApp,
   type NavAction,
+  type PresetSource,
   type Split,
   type TabGroup,
   type TabInfo,
@@ -33,6 +34,7 @@ import type { SiteGuard } from '../net/site-guard'
 import { togglePip } from '../pip'
 import { type FaviconStore, fetchIcon } from '../profile/favicons'
 import type { HistoryStore } from '../profile/history'
+import type { Incoming } from '../profile/presets'
 import type { SavedWindow } from '../profile/session'
 import type { SettingsStore } from '../profile/settings'
 import { type SiteCssStore, siteHost } from '../profile/site-css'
@@ -430,16 +432,7 @@ export class TabManager {
   restore(saved: SavedWindow): void {
     this.groups = saved.groups.map((g) => ({ ...g }))
     this.nextGroup = Math.max(0, ...saved.groups.map((g) => g.id)) + 1
-    for (const s of saved.tabs) {
-      const tab = new Tab(this.nextId++, this.o.partition)
-      this.wire(tab)
-      tab.pending = s.url
-      tab.title = s.title
-      tab.pinned = s.pinned
-      tab.group = this.groups.some((g) => g.id === s.group) ? s.group : null
-      tab.favicon = this.o.favicons.get(s.url)
-      this.tabs.push(tab)
-    }
+    for (const s of saved.tabs) this.addAsleep(s).pinned = s.pinned
     for (const s of saved.splits) {
       const [left, right] = [this.tabs[s.left]?.id, this.tabs[s.right]?.id]
       const free = (id?: number): id is number => id !== undefined && !this.splitOf(id)
@@ -449,6 +442,56 @@ export class TabManager {
     const active = this.tabs[saved.active] ?? this.tabs[0]
     this.arrange()
     if (active) this.activate(active.id)
+  }
+
+  /** A tab at the end whose page loads when it is first shown. */
+  private addAsleep(s: { url: string; title: string; group: number | null }): Tab {
+    const tab = new Tab(this.nextId++, this.o.partition)
+    this.wire(tab)
+    tab.pending = s.url
+    tab.title = s.title
+    tab.group = this.groups.some((g) => g.id === s.group) ? s.group : null
+    tab.favicon = this.o.favicons.get(s.url)
+    this.tabs.push(tab)
+    return tab
+  }
+
+  /** Tabs of this window for a preset, in order and with their groups. */
+  collect(from: PresetSource): Incoming {
+    const tabs = this.living.filter(
+      (t) =>
+        isLoadable(t.displayUrl) &&
+        (from.type === 'window' || (from.type === 'tab' ? t.id : t.group) === from.id),
+    )
+    return {
+      tabs: tabs.map((t) => ({
+        url: t.displayUrl,
+        title: t.info().title || t.displayUrl,
+        icon: t.favicon,
+        group: t.group,
+      })),
+      // One tab on its own doesn't bring its group.
+      groups:
+        from.type === 'tab' ? [] : this.groups.filter((g) => tabs.some((t) => t.group === g.id)),
+    }
+  }
+
+  /** Open the tabs of a preset behind the others. The first one loads now, the rest when first shown. */
+  openAll({ tabs, groups }: Incoming): void {
+    if (!tabs.length) return
+    const blank = this.active
+    const ids = new Map(groups.map((g) => [g.id, this.nextGroup++]))
+    for (const g of groups) this.groups.push({ ...g, id: ids.get(g.id) as number })
+    const added = tabs.map((t) => {
+      const tab = this.addAsleep({ ...t, group: ids.get(t.group ?? -1) ?? null })
+      tab.favicon ??= t.icon
+      return tab
+    })
+    this.arrange()
+    this.activate((added[0] as Tab).id)
+    // An empty new tab was there to be used.
+    if (blank && !blank.displayUrl && !blank.pinned && this.partnerOf(blank.id) === null)
+      this.close(blank.id)
   }
 
   create(
@@ -851,18 +894,25 @@ export class TabManager {
     this.create(t.displayUrl || undefined, { index: this.indexAfter(t), group: t.group })
   }
 
-  move(id: number, index: number): void {
-    const from = this.tabs.findIndex((t) => t.id === id)
-    const tab = this.tabs[from]
-    if (!tab) return
-    // Dropped on a tab in a group, it joins that group; on one that isn't, it leaves its own.
-    const target = this.tabs[index]
-    if (target && target !== tab) tab.group = target.group
-    this.tabs.splice(from, 1)
-    // Pinned tabs stay in front of unpinned ones.
-    const pinnedCount = this.tabs.filter((t) => t.pinned).length
-    const clamped = tab.pinned ? Math.min(index, pinnedCount) : Math.max(index, pinnedCount)
-    this.tabs.splice(Math.min(clamped, this.tabs.length), 0, tab)
+  /** Put a tab in front of another one, or at the end, and in a group or none. */
+  place(id: number, before: number | null, group: number | null): void {
+    const tab = this.byId(id)
+    if (!tab || before === id) return
+    tab.group = !tab.pinned && this.groups.some((g) => g.id === group) ? group : null
+    this.insert([tab], before)
+  }
+
+  placeGroup(group: number, before: number | null): void {
+    const own = this.tabs.filter((t) => t.group === group)
+    if (own.length && !own.some((t) => t.id === before)) this.insert(own, before)
+  }
+
+  private insert(moved: Tab[], before: number | null): void {
+    const rest = this.tabs.filter((t) => !moved.includes(t))
+    const at = rest.findIndex((t) => t.id === before)
+    rest.splice(at < 0 ? rest.length : at, 0, ...moved)
+    this.tabs = rest
+    // Pinned tabs stay in front, and groups together.
     this.arrange()
   }
 
@@ -870,7 +920,7 @@ export class TabManager {
     const tab = this.tabs.find((t) => t.id === id)
     if (!tab || tab.pinned === pinned) return
     tab.pinned = pinned
-    this.move(id, pinned ? 0 : this.tabs.length)
+    this.place(id, pinned ? (this.tabs.find((t) => t !== tab)?.id ?? null) : null, null)
   }
 
   mute(id: number, muted: boolean): void {
@@ -1291,6 +1341,15 @@ export class TabManager {
     if (!command) return
     e.preventDefault()
     this.o.onCommand(command, source)
+  }
+
+  /** An empty new tab is used itself; otherwise the page opens here or beside the tab it came from. */
+  openDropped(url: string, here: boolean): void {
+    const tab = this.active
+    if (tab && (here || !tab.displayUrl)) this.navigate(url)
+    else if (tab)
+      this.create(url, { index: this.indexAfter(tab), group: tab.group, opener: tab.id })
+    else this.create(url)
   }
 
   private indexAfter(tab: Tab): number {

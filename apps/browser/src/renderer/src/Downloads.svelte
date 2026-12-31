@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { DownloadInfo } from '@boogle/protocol'
-import { formatBytes } from './format'
+import { formatBytes } from '../../format'
 import { frost } from './frost'
 import Icon from './Icon.svelte'
 import { pop } from './motion'

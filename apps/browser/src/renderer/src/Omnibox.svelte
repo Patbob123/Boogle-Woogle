@@ -4,7 +4,18 @@ import { describeUrl } from './display'
 import { frost } from './frost'
 import { ui } from './ui.svelte'
 
-let { url, loading, blocked }: { url: string; loading: boolean; blocked: number | null } = $props()
+let {
+  url,
+  loading,
+  blocked,
+  dropping,
+}: {
+  url: string
+  loading: boolean
+  blocked: number | null
+  /** Text or a link is being dragged over the bars, and would open in this tab or a new one. */
+  dropping: 'here' | 'new' | null
+} = $props()
 
 let editing = $state(false)
 let draft = $state('')
@@ -106,7 +117,7 @@ function submit(e: SubmitEvent) {
 }
 </script>
 
-<form class="omnibox" class:editing onsubmit={submit}>
+<form class="omnibox" class:editing class:dropping={dropping === 'here'} onsubmit={submit}>
   <button
     type="button"
     class="status"
@@ -148,7 +159,9 @@ function submit(e: SubmitEvent) {
     />
   {:else}
     <button type="button" class="display" onclick={focus}>
-      {#if shown.kind === 'empty'}
+      {#if dropping}
+        <span class="placeholder">Drop to search {dropping === 'here' ? 'here' : 'in a new tab'}</span>
+      {:else if shown.kind === 'empty'}
         <span class="placeholder">Search or enter address</span>
       {:else}
         <span class="host">{shown.host}</span><span class="rest">{shown.rest}</span>
@@ -256,7 +269,7 @@ function submit(e: SubmitEvent) {
   .omnibox:hover {
     background: var(--surface-hover);
   }
-  .omnibox.editing {
+  .omnibox:is(.editing, .dropping) {
     border-color: var(--accent);
   }
   .status {

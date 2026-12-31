@@ -141,3 +141,16 @@ export function resolveInput(raw: string, engine: SearchEngineId = 'duckduckgo')
   }
   return searchUrl(input, engine)
 }
+
+/**
+ * Where text that was dragged from a page leads. The page can have changed what is dragged, so unlike what
+ * the user types, it never opens one of boogle's own pages.
+ */
+export function resolveDrop(raw: string, engine: SearchEngineId = 'duckduckgo'): string {
+  const text = raw.replace(/\s+/g, ' ').trim()
+  const url = isInternalPage(text) ? null : resolveInput(text, engine)
+  // More words than this don't find more, and make an address servers refuse.
+  return url && !url.startsWith(searchUrl('', engine))
+    ? url
+    : searchUrl(text.slice(0, 1000), engine)
+}

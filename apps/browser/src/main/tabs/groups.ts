@@ -1,7 +1,7 @@
 import type { GroupColour, TabGroup } from '@boogle/protocol'
 
 export interface Groupable {
-  pinned: boolean
+  pinned?: boolean
   group: number | null
 }
 

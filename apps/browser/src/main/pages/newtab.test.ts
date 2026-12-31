@@ -4,11 +4,18 @@ import { newTabCsp, newTabHtml } from './newtab'
 
 const NONE = { today: 0, week: 0, total: 0 }
 
-it('allows exactly the script that is on the page', () => {
-  const script = /<script>([\s\S]*?)<\/script>/.exec(newTabHtml('duckduckgo', [], NONE, 55))?.[1]
-  const hash = createHash('sha256').update(String(script)).digest('base64')
-  expect(newTabCsp('duckduckgo')).toContain(`script-src 'sha256-${hash}';`)
-})
+it.each([null, 'secret'])(
+  'allows exactly the scripts that are on the page (token: %s)',
+  (token) => {
+    const html = newTabHtml('duckduckgo', [], NONE, 55, null, token)
+    const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+      ([, script]) => `'sha256-${createHash('sha256').update(String(script)).digest('base64')}'`,
+    )
+    expect(hashes).toHaveLength(token ? 2 : 1)
+    expect(newTabCsp('duckduckgo', token !== null)).toContain(`script-src ${hashes.join(' ')};`)
+    expect(html.includes('id="memory"')).toBe(token !== null)
+  },
+)
 
 it('shows the time, the counts and escaped titles', () => {
   const html = newTabHtml(
@@ -16,6 +23,7 @@ it('shows the time, the counts and escaped titles', () => {
     [{ url: 'https://a.test/', title: '<b>x' }],
     { today: 3, week: 40, total: 12345 },
     80,
+    null,
     null,
     new Date(2026, 11, 23, 9, 5),
   )

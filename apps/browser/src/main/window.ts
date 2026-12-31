@@ -9,6 +9,8 @@ import {
   type FindAction,
   type LauncherAction,
   type LauncherItem,
+  type Preset,
+  type PresetAction,
   type Question,
   type Settings,
   type SiteAction,
@@ -416,6 +418,7 @@ export class BrowserWindowController {
     this.tabs.refreshInternal(
       settings.windowOpacity !== before.windowOpacity ||
         settings.searchEngine !== before.searchEngine ||
+        settings.homeMemory !== before.homeMemory ||
         settings.zen !== before.zen ||
         settings.zenSide !== before.zenSide,
     )
@@ -439,6 +442,65 @@ export class BrowserWindowController {
       .all()
       .map((l) => ({ ...l, icon: favicons.get(l.url) ?? l.icon }))
     this.send(Channel.launcherState, launcher)
+    const presets: Preset[] = this.deps.profile.presets.all().map((p) => ({
+      ...p,
+      tabs: p.tabs.map((t) => ({ ...t, icon: favicons.get(t.url) ?? t.icon })),
+    }))
+    this.send(Channel.presetsState, presets)
+  }
+
+  presetAction(a: PresetAction): void {
+    const { presets } = this.deps.profile
+    switch (a.type) {
+      case 'create':
+        presets.create(a.name, a.from ? this.tabs.collect(a.from) : undefined)
+        break
+      case 'rename':
+        presets.rename(a.id, a.name)
+        break
+      case 'remove':
+        presets.remove(a.id)
+        break
+      case 'open': {
+        const preset = presets.get(a.id)
+        if (preset) this.tabs.openAll(preset)
+        break
+      }
+      case 'openTab': {
+        const tab = presets.get(a.id)?.tabs.find((t) => t.id === a.tab)
+        if (tab) this.tabs.openAll({ tabs: [{ ...tab, group: null }], groups: [] })
+        break
+      }
+      case 'add': {
+        const { tabs, groups } = this.tabs.collect(a.from)
+        // Adding all open tabs again only adds the new ones.
+        const known = new Set(
+          a.from.type === 'window' ? presets.get(a.id)?.tabs.map((t) => t.url) : [],
+        )
+        const added = { tabs: tabs.filter((t) => !known.has(t.url)), groups }
+        presets.add(a.id, added, a.before, a.group)
+        break
+      }
+      case 'addUrl': {
+        const url = resolveInput(a.url)
+        if (!url || !isLoadable(url)) break
+        const title = url.replace(/^https?:\/\/(www\.)?|\/$/g, '')
+        presets.add(a.id, { tabs: [{ url, title, icon: null, group: null }], groups: [] })
+        break
+      }
+      case 'renameTab':
+        presets.renameTab(a.id, a.tab, a.title)
+        break
+      case 'removeTab':
+        presets.removeTab(a.id, a.tab)
+        break
+      case 'placeTab':
+        presets.placeTab(a.id, a.tab, a.before, a.group)
+        break
+      case 'placeGroup':
+        presets.placeGroup(a.id, a.group, a.before)
+        break
+    }
   }
 
   launcherAction(a: LauncherAction): void {
@@ -774,9 +836,9 @@ export class BrowserWindowController {
         this.chrome.webContents.focus()
         this.send(Channel.downloadsOpen)
         break
-      case 'cleaner':
+      case 'presets':
         this.chrome.webContents.focus()
-        this.send(Channel.cleanerOpen)
+        this.send(Channel.presetsOpen)
         break
       case 'quit':
         app.quit()

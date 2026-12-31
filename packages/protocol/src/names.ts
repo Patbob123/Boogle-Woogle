@@ -41,10 +41,9 @@ export const Channel = {
   tabPictures: 'tabs:pictures',
   launcherState: 'launcher:state',
   launcherAction: 'launcher:action',
-  cleanerOpen: 'cleaner:open',
-  cleanerInfo: 'cleaner:info',
-  cleanerRun: 'cleaner:run',
-  cleanerSleep: 'cleaner:sleep',
+  presetsState: 'presets:state',
+  presetAction: 'presets:action',
+  presetsOpen: 'presets:open',
 } as const
 
 export const GROUP_COLOURS = [

@@ -8,6 +8,7 @@ import { type Db, openDb } from './db'
 import { FaviconStore } from './favicons'
 import { HistoryStore } from './history'
 import { LauncherStore } from './launcher'
+import { PresetStore } from './presets'
 import { SettingsStore } from './settings'
 import { SiteCssStore } from './site-css'
 
@@ -18,6 +19,7 @@ export interface Profile {
   favicons: FaviconStore
   bookmarks: BookmarkStore
   launcher: LauncherStore
+  presets: PresetStore
   settings: SettingsStore
   zoom: ZoomStore
   permissions: PermissionStore
@@ -35,6 +37,7 @@ export function openProfile(dir: string, onChange: () => void): Profile {
     favicons: new FaviconStore(db),
     bookmarks: new BookmarkStore(db, onChange),
     launcher: new LauncherStore(db, onChange),
+    presets: new PresetStore(db, onChange),
     settings: new SettingsStore(db, onChange),
     permissions: new PermissionStore(db),
     adblock: new AdblockStore(db),

@@ -58,27 +58,6 @@ export const LauncherAction = z.discriminatedUnion('type', [
 ])
 export type LauncherAction = z.infer<typeof LauncherAction>
 
-/**
- * How much the cleaner erases. min: saved copies of files and the list of downloads. med: history as well.
- * max: cookies and site data too, which signs the user out everywhere.
- */
-export const CleanLevel = z.enum(['min', 'med', 'max'])
-export type CleanLevel = z.infer<typeof CleanLevel>
-
-export interface CleanerInfo {
-  /** Bytes that all of boogle uses, and that the computer has. */
-  memory: number
-  computer: number
-  /** This window's loaded tabs, the biggest first. */
-  tabs: { id: number; bytes: number }[]
-  /** Bytes of saved files. */
-  cache: number
-  cookies: number
-  /** Visits in the history; null in a private window, which has none. */
-  history: number | null
-  downloads: number
-}
-
 /** Something the user has to decide before anything else in the window. */
 export const Question = z.object({
   id: z.number().int(),
@@ -198,11 +177,79 @@ export const TabsState = z.object({
 })
 export type TabsState = z.infer<typeof TabsState>
 
+/** A page in a preset, under a name of its own. */
+export interface PresetTab {
+  id: number
+  title: string
+  url: string
+  icon: string | null
+  group: number | null
+}
+
+/** Tabs that are saved under a name and opened together. */
+export interface Preset {
+  id: number
+  name: string
+  tabs: PresetTab[]
+  groups: TabGroup[]
+}
+
+const int = z.number().int()
+/** Tabs of the window to put in a preset: all, one, or those of a group. */
+export const PresetSource = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('window') }),
+  z.object({ type: z.literal('tab'), id: int }),
+  z.object({ type: z.literal('group'), id: int }),
+])
+export type PresetSource = z.infer<typeof PresetSource>
+
+const presetName = z.string().max(100)
+/** `id` is the preset; `before` is the tab in it to put something in front of, or null for the end. */
+export const PresetAction = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('create'), name: presetName, from: PresetSource.nullable() }),
+  z.object({ type: z.literal('open'), id: int }),
+  z.object({ type: z.literal('rename'), id: int, name: presetName }),
+  z.object({ type: z.literal('remove'), id: int }),
+  z.object({
+    type: z.literal('add'),
+    id: int,
+    from: PresetSource,
+    before: int.nullable(),
+    group: int.nullable(),
+  }),
+  z.object({ type: z.literal('addUrl'), id: int, url: z.string().max(8192) }),
+  z.object({ type: z.literal('openTab'), id: int, tab: int }),
+  z.object({ type: z.literal('renameTab'), id: int, tab: int, title: z.string().max(1000) }),
+  z.object({ type: z.literal('removeTab'), id: int, tab: int }),
+  z.object({
+    type: z.literal('placeTab'),
+    id: int,
+    tab: int,
+    before: int.nullable(),
+    group: int.nullable(),
+  }),
+  z.object({ type: z.literal('placeGroup'), id: int, group: int, before: int.nullable() }),
+])
+export type PresetAction = z.infer<typeof PresetAction>
+
 export const TabAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('new') }),
+  /** Text or a link was dragged from a page to the bars: search for it or open it, here or in a new tab. */
+  z.object({ type: z.literal('drop'), text: z.string().min(1).max(8192), here: z.boolean() }),
   z.object({ type: z.literal('close'), id: z.number().int() }),
   z.object({ type: z.literal('activate'), id: z.number().int() }),
-  z.object({ type: z.literal('move'), id: z.number().int(), index: z.number().int().min(0) }),
+  /** Put it in front of another tab, or at the end, and in this group or none. */
+  z.object({
+    type: z.literal('place'),
+    id: z.number().int(),
+    before: z.number().int().nullable(),
+    group: z.number().int().nullable(),
+  }),
+  z.object({
+    type: z.literal('groupPlace'),
+    group: z.number().int(),
+    before: z.number().int().nullable(),
+  }),
   z.object({ type: z.literal('pin'), id: z.number().int(), pinned: z.boolean() }),
   z.object({ type: z.literal('duplicate'), id: z.number().int() }),
   z.object({ type: z.literal('mute'), id: z.number().int(), muted: z.boolean() }),
@@ -253,10 +300,10 @@ export const MenuCommand = z.enum([
   'history',
   'bookmarks',
   'downloads',
+  'presets',
   'extensions',
   'privacy',
   'burn',
-  'cleaner',
   'screenshot',
   'zoomIn',
   'zoomOut',
@@ -507,12 +554,10 @@ export interface BoogleApi {
   getTabPreview(id: number): Promise<TabPreview | null>
   onLauncher(cb: (items: LauncherItem[]) => void): () => void
   launcherAction(action: LauncherAction): void
-  onCleanerOpen(cb: () => void): () => void
-  getCleanerInfo(): Promise<CleanerInfo | null>
-  /** The bytes it freed on disk; null if the user changed their mind. */
-  clean(level: CleanLevel): Promise<number | null>
-  /** Put every background tab to sleep that can. How many did. */
-  sleepTabs(): Promise<number>
+  onPresets(cb: (presets: Preset[]) => void): () => void
+  presetAction(action: PresetAction): void
+  /** Show the presets, or hide them if they show. */
+  onPresetsOpen(cb: () => void): () => void
   /** Show the list of downloads. */
   onDownloadsOpen(cb: () => void): () => void
 }

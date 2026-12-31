@@ -19,6 +19,7 @@ import {
   type ElectronApplication,
   _electron as electron,
   expect,
+  type Locator,
   type Page,
   test,
 } from '@playwright/test'
@@ -2174,6 +2175,405 @@ test('split view is back after a restart @relaunch', async () => {
   }
 })
 
+test('text dragged from a page to the bars is searched for, in this tab or a new one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>${req.url?.slice(1)}</title>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  try {
+    const ui = await chromeUi(app)
+    // Searches must not reach the real search engine.
+    await app.evaluate(({ session }) => {
+      session.defaultSession.protocol.handle(
+        'https',
+        (r) =>
+          new Response(`<title>${new URL(r.url).searchParams.get('q')}</title>`, {
+            headers: { 'content-type': 'text/html' },
+          }),
+      )
+    })
+    await go(ui, `${site}page`)
+    await expect(ui.locator('.tab .title')).toHaveText('page')
+    /** What the bars get when something from a page is over them, and then dropped. */
+    const drag = (selector: string, data: Record<string, string>, type: 'dragover' | 'drop') =>
+      ui.evaluate(
+        ([selector, data, type]) => {
+          const dataTransfer = new DataTransfer()
+          for (const [k, v] of Object.entries(data)) dataTransfer.setData(k, v)
+          const e = new DragEvent(type, {
+            dataTransfer,
+            bubbles: true,
+            cancelable: true,
+            clientX: 600,
+            clientY: 20,
+          })
+          document.querySelector(selector)?.dispatchEvent(e)
+          return e.defaultPrevented
+        },
+        [selector, data, type] as const,
+      )
+    const titles = () => ui.locator('.tab .title').allTextContents()
+    const text = { 'text/plain': 'frosted\n glass' }
+    expect(await drag('.strip', text, 'dragover')).toBe(true)
+    await expect(ui.locator('.omnibox')).toContainText('Drop to search in a new tab')
+    if (process.env.BOOGLE_SHOTS)
+      await ui.screenshot({ path: join(process.env.BOOGLE_SHOTS, 'drop-new.png') })
+    await drag('.strip', text, 'drop')
+    await expect.poll(titles).toEqual(['page', 'frosted glass'])
+    await expect(ui.locator('.omnibox')).not.toContainText('Drop to search')
+
+    await drag('.omnibox .display', { 'text/plain': 'second' }, 'dragover')
+    await expect(ui.locator('.omnibox')).toContainText('Drop to search here')
+    await drag('.omnibox .display', { 'text/plain': 'second' }, 'drop')
+    await expect.poll(titles).toEqual(['page', 'second'])
+    // A link opens, whatever its text.
+    await drag('.tab', { 'text/plain': 'a link', 'text/uri-list': `${site}linked` }, 'drop')
+    await expect.poll(titles).toEqual(['page', 'second', 'linked'])
+    // Files are not for the bars, and boogle's own pages can't be opened like this.
+    expect(await drag('.strip', { 'application/x-thing': 'x' }, 'dragover')).toBe(false)
+    await drag('.strip', { 'text/plain': 'boogle://settings' }, 'drop')
+    await expect.poll(titles).toEqual(['page', 'second', 'linked', 'boogle://settings'])
+    await expect(ui.locator('.omnibox')).toContainText('duckduckgo.com')
+
+    // In Zen Mode the whole sidebar takes it, the launcher too, and compact bars come out for it.
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitemcheckbox', { name: 'Zen Mode' }).click()
+    await expect(ui.locator('.strip.vertical')).toHaveCount(1)
+    await drag('.launcher', { 'text/plain': 'zen' }, 'drop')
+    await expect(ui.locator('.tab')).toHaveCount(5)
+    await expect(ui.locator('.tab.active .title')).toHaveText('zen')
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitemcheckbox', { name: 'Compact mode' }).click()
+    await ui.mouse.move(400, 300)
+    await expect(ui.locator('.frame.peek')).toHaveCount(0)
+    await ui.evaluate(() => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.setData('text/plain', 'x')
+      const clientX = window.innerWidth - 3
+      document
+        .querySelector('.frame')
+        ?.dispatchEvent(
+          new DragEvent('dragover', {
+            dataTransfer,
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            clientY: 300,
+          }),
+        )
+    })
+    await expect(ui.locator('.frame.peek')).toHaveCount(1)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('presets keep tabs in order with their groups, take dragged tabs, and open again @relaunch', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>${req.url?.slice(1)}</title>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  let app = await launch(home)
+  try {
+    let ui = await chromeUi(app)
+    const shot = async (name: string) => {
+      const dir = process.env.BOOGLE_SHOTS
+      if (!dir) return
+      await ui.waitForTimeout(400)
+      await ui.screenshot({ path: join(dir, `${name}.png`) })
+    }
+    const names = ['Quercus', 'Notes', 'Essay', 'Video']
+    for (const [i, n] of names.entries()) {
+      if (i) await ui.getByLabel('New tab', { exact: true }).click()
+      await go(ui, site + n)
+      await expect(ui.getByRole('tab').nth(i).locator('.title')).toHaveText(n)
+    }
+    const tab = (n: string) => ui.locator('.tab', { has: ui.getByText(n, { exact: true }) })
+    // Notes and Essay are a group called Writing.
+    await tab('Notes').click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'New group' }).click()
+    await ui.getByLabel('Group name').fill('Writing')
+    await ui.keyboard.press('Enter')
+    await tab('Essay').click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'Move to Writing' }).click()
+
+    const find = () => ({
+      panel: ui.getByRole('dialog', { name: 'Presets' }),
+      button: ui.getByRole('button', { name: 'Presets', exact: true }),
+    })
+    let { panel, button } = find()
+    /** "Quercus #Writing *Notes *Essay" */
+    const rows = () =>
+      panel.locator('.row').evaluateAll((all) =>
+        all
+          .map((r) => {
+            const input = r.querySelector('input')
+            return input
+              ? `${r.classList.contains('grouped') ? '*' : ''}${input.value}`
+              : `#${r.textContent?.trim()}`
+          })
+          .join(' '),
+      )
+    const middle = async (l: Locator) => {
+      const b = await l.boundingBox()
+      if (!b) throw new Error('not on screen')
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    }
+    const drag = async (from: Locator, to: { x: number; y: number }, drop = true) => {
+      const at = await middle(from)
+      await ui.mouse.move(at.x, at.y)
+      await ui.mouse.down()
+      await ui.mouse.move(at.x, at.y + 8)
+      await ui.mouse.move(to.x, to.y, { steps: 8 })
+      if (drop) await ui.mouse.up()
+    }
+
+    // Saving the open tabs keeps their order and groups.
+    await button.click()
+    await shot('presets-none')
+    await panel.getByRole('button', { name: 'Save open tabs' }).click()
+    await expect(panel.getByLabel('Preset name')).toBeFocused()
+    await ui.keyboard.type('School')
+    await expect.poll(rows).toBe('Quercus #Writing *Notes *Essay Video')
+
+    // A tab dragged in lands where it is dropped, under a name of its own, and stays in the window.
+    const label = await middle(panel.locator('.row').nth(1))
+    await drag(tab('Quercus'), { x: label.x, y: label.y - 12 }, false)
+    await shot('presets-drag')
+    await ui.mouse.up()
+    await expect(panel).toBeVisible()
+    await expect.poll(rows).toBe('Quercus Quercus #Writing *Notes *Essay Video')
+    await panel.getByLabel('Tab name').nth(1).fill('Syllabus')
+    await expect(ui.locator('.tab')).toHaveCount(4)
+    await expect(tab('Video')).toHaveClass(/active/)
+
+    // Rows move by their icon, and a group as a whole by its label.
+    const row = (i: number) => panel.locator('.row').nth(i)
+    await drag(row(5).locator('.grip'), { x: 300, y: (await middle(row(0))).y - 20 })
+    await expect.poll(rows).toBe('Video Quercus Syllabus #Writing *Notes *Essay')
+    await drag(row(3).locator('.chip'), { x: 300, y: (await middle(row(0))).y - 20 })
+    await expect.poll(rows).toBe('#Writing *Notes *Essay Video Quercus Syllabus')
+    await panel.getByLabel('Remove from preset').nth(2).click()
+    await expect.poll(rows).toBe('#Writing *Notes *Essay Quercus Syllabus')
+    await panel.getByLabel('Add an address').fill(`${site}Doc`)
+    await ui.keyboard.press('Enter')
+    await expect(panel.locator('.row')).toHaveCount(6)
+    await panel.getByLabel('Tab name').last().fill('Doc')
+    await shot('presets-edit')
+
+    // On the grid, a group dropped on "New preset" makes one with its name.
+    await panel.getByLabel('All presets').click()
+    await drag(ui.locator('.strip .group'), await middle(panel.locator('.card').last()))
+    await expect(panel.locator('.card')).toHaveCount(3)
+    await expect(panel.locator('.card').nth(1)).toContainText('2 tabs')
+    await drag(tab('Video'), await middle(panel.locator('.card').nth(1)))
+    await expect(panel.locator('.card').nth(1)).toContainText('3 tabs')
+    await shot('presets-grid')
+    // A click on a tab goes to it, and Escape closes too.
+    await tab('Quercus').click()
+    await expect(panel).toHaveCount(0)
+    await expect(tab('Quercus')).toHaveClass(/active/)
+    await button.click()
+    await ui.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+
+    // After a restart it opens as it was saved, and only the first tab loads.
+    await quit(app)
+    app = await launch(home)
+    ui = await chromeUi(app)
+    ;({ panel, button } = find())
+    await expect(ui.locator('.tab')).toHaveCount(4)
+    await ui.getByLabel('New tab', { exact: true }).click()
+    await expect(ui.locator('.tab')).toHaveCount(5)
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitem', { name: 'Presets' }).click()
+    await ui.getByRole('button', { name: 'Open School' }).click()
+    // The empty new tab made way for them.
+    await expect(ui.locator('.tab')).toHaveCount(9)
+    const strip = () =>
+      ui.evaluate(() =>
+        [...document.querySelectorAll('.strip .tab, .strip .group')]
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+          .map((e) =>
+            e.classList.contains('group')
+              ? `#${e.textContent?.trim()}`
+              : `${e.classList.contains('grouped') ? '*' : ''}${e.querySelector('.title')?.textContent}`,
+          )
+          .join(' '),
+      )
+    await expect
+      .poll(strip)
+      .toBe('Quercus #Writing *Notes *Essay Video #Writing *Notes *Essay Quercus Syllabus Doc')
+    await expect(ui.locator('.tab').nth(4)).toHaveClass(/active/)
+    await expect(ui.locator('.tab.asleep').filter({ hasText: 'Syllabus' })).toHaveCount(1)
+
+    // Deleting asks once more.
+    await button.click()
+    await panel.getByLabel('Edit School').click()
+    await panel.getByRole('button', { name: 'Delete' }).click()
+    await panel.getByRole('button', { name: 'Really delete it?' }).click()
+    await expect(panel.locator('.card')).toHaveCount(2)
+    // Also in Zen Mode, beside the sidebar.
+    await ui.keyboard.press('Escape')
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitemcheckbox', { name: 'Zen Mode' }).click()
+    await button.click()
+    await drag(tab('Video'), await middle(panel.locator('.card').first()))
+    await expect(panel.locator('.card').first()).toContainText('4 tabs')
+    await shot('presets-zen')
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('tabs and groups slide along the row, and tabs join the group they touch', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.end(`<title>${req.url?.slice(1)}</title>`)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const app = await launch(home)
+  const shot = async (ui: Page, name: string) => {
+    const dir = process.env.BOOGLE_SHOTS
+    if (dir) await ui.screenshot({ path: join(dir, `${name}.png`) })
+  }
+  try {
+    const ui = await chromeUi(app)
+    const tabs = ui.getByRole('tab')
+    const names = ['A', 'B', 'C', 'D', 'E']
+    for (const [i, n] of names.entries()) {
+      if (i) await ui.getByLabel('New tab', { exact: true }).click()
+      await expect(tabs).toHaveCount(i + 1)
+      await go(ui, site + n)
+      await expect(tabs.nth(i).locator('.title')).toHaveText(n)
+    }
+    const tab = (n: string) => ui.locator('.tab', { has: ui.getByText(n, { exact: true }) })
+    /** The row as it looks: "A [ B C ] D". */
+    const row = () =>
+      ui.evaluate(() => {
+        const vertical = !!document.querySelector('.strip.vertical')
+        const at = (e: Element) => e.getBoundingClientRect()[vertical ? 'top' : 'left']
+        return [...document.querySelectorAll('.strip .tab, .strip .group')]
+          .sort((a, b) => at(a) - at(b))
+          .map((e) =>
+            e.classList.contains('group')
+              ? '#'
+              : `${e.querySelector('.title')?.textContent}${e.classList.contains('grouped') ? '*' : ''}`,
+          )
+          .join(' ')
+      })
+    const centre = async (l: Locator) => {
+      const b = await l.boundingBox()
+      if (!b) throw new Error('not on screen')
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2, width: b.width }
+    }
+    const drag = async (l: Locator, dx: number, dy = 0, drop = true) => {
+      const { x, y } = await centre(l)
+      await ui.mouse.move(x, y)
+      await ui.mouse.down()
+      await ui.mouse.move(x + dx, y + dy, { steps: 8 })
+      if (drop) await ui.mouse.up()
+    }
+    await expect.poll(row).toBe('A B C D E')
+    const { width } = await centre(tab('A'))
+
+    // Only the tab itself moves, and only along the row, while the others make way.
+    const before = await tab('A').boundingBox()
+    await drag(tab('A'), width * 1.2, 200, false)
+    await ui.waitForTimeout(250)
+    const during = await tab('A').boundingBox()
+    expect(during?.y).toBe(before?.y)
+    expect(Math.round((during?.x ?? 0) - (before?.x ?? 0))).toBe(Math.round(width * 1.2))
+    const made = (await tab('B').boundingBox())?.x ?? 0
+    expect(Math.abs(made - (before?.x ?? 0))).toBeLessThan(2)
+    await shot(ui, 'drag-tab')
+    // Escape puts it back.
+    await ui.keyboard.press('Escape')
+    await ui.mouse.up()
+    await ui.waitForTimeout(250)
+    expect(await row()).toBe('A B C D E')
+    await drag(tab('A'), width * 1.2)
+    await expect.poll(row).toBe('B A C D E')
+    await drag(tab('A'), -width)
+    await expect.poll(row).toBe('A B C D E')
+
+    // A group of C, which D joins by touching it.
+    await tab('C').click({ button: 'right' })
+    await ui.getByRole('menuitem', { name: 'New group' }).click()
+    await ui.keyboard.press('Escape')
+    await expect.poll(row).toBe('A B # C* D E')
+    await ui.waitForTimeout(250)
+    await drag(tab('D'), -20, 0, false)
+    await expect(tab('D')).toHaveClass(/grouped/)
+    await shot(ui, 'drag-join')
+    await ui.mouse.up()
+    await expect.poll(row).toBe('A B # C* D* E')
+    await ui.waitForTimeout(250)
+    await drag(tab('B'), 30)
+    await expect.poll(row).toBe('A # B* C* D* E')
+    // And leaves by being dragged off.
+    await ui.waitForTimeout(250)
+    await drag(tab('D'), 60)
+    await expect.poll(row).toBe('A # B* C* D E')
+
+    // The label takes the whole group along, and a drag isn't a click: it stays open.
+    const label = ui.locator('.group')
+    await ui.waitForTimeout(250)
+    await drag(label, -width * 0.8, 0, false)
+    await ui.waitForTimeout(250)
+    await shot(ui, 'drag-group')
+    await ui.mouse.up()
+    await expect.poll(row).toBe('# B* C* A D E')
+    await expect(label).toHaveAttribute('aria-expanded', 'true')
+    await ui.waitForTimeout(250)
+    await label.click()
+    await expect(label).toHaveAttribute('aria-expanded', 'false')
+    // C is on screen or not, but folded or not, a group can be moved and joined.
+    await tab('E').click()
+    await expect.poll(row).toBe('# A D E')
+    await ui.waitForTimeout(250)
+    await drag(label, 2000)
+    await expect.poll(row).toBe('A D E #')
+    await ui.waitForTimeout(250)
+    await drag(tab('E'), 20)
+    await expect(label).toContainText('3')
+
+    // The same in the sidebar, where a tab can also be dropped on the launcher.
+    await label.click()
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitemcheckbox', { name: 'Zen Mode' }).click()
+    await expect.poll(row).toMatch(/^A D # /)
+    await ui.waitForTimeout(250)
+    await drag(tab('D'), 300, -40)
+    await expect.poll(row).toMatch(/^D A # /)
+    await ui.waitForTimeout(250)
+    const from = await centre(tab('D'))
+    const to = await centre(ui.locator('.launcher'))
+    await drag(tab('D'), to.x - from.x, to.y - from.y, false)
+    await shot(ui, 'drag-launcher')
+    await ui.mouse.up()
+    await expect(ui.locator('.launcher .site')).toHaveCount(1)
+    expect(await row()).toMatch(/^D A # /)
+  } finally {
+    await quit(app)
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('tabs can be put in coloured groups that fold and are saved @alone', async () => {
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
   const site = await pages()
@@ -3084,28 +3484,31 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     await launcher.getByLabel('page /two').click({ button: 'right' })
     await expect(sites).toHaveCount(1)
 
-    // --- memory and cleaner ---
-    const panel = ui.getByRole('dialog', { name: 'Memory and cleaner' })
-    await ui.getByLabel('Menu', { exact: true }).click()
-    await ui.getByRole('menuitem', { name: 'Memory and cleaner' }).click()
-    await expect(panel.locator('.big')).toHaveText(/\d (MB|GB)/)
-    await expect(panel.locator('.row')).toHaveCount(2)
-    await shot(ui, 'cleaner')
-    await panel.getByText('Put background tabs to sleep').click()
-    await expect(panel).toContainText('Put 1 tab to sleep')
-    await expect(ui.locator('.tab.asleep')).toHaveCount(1)
+    // --- memory and cleaner, on the new tab page ---
+    await ui.getByLabel('New tab', { exact: true }).click()
+    const home = await pageAt(app, 'boogle://newtab')
+    await expect(home.locator('#used')).toHaveText(/\d (MB|GB)/)
+    await shot(home, 'memory')
+    await home.getByRole('button', { name: 'Sleep background tabs' }).click()
+    await expect(home.locator('#said')).toHaveText('Put 2 tabs to sleep.')
+    await expect(ui.locator('.tab.asleep')).toHaveCount(2)
     const cookies = () =>
       app.evaluate(async ({ session }) => (await session.defaultSession.cookies.get({})).length)
     expect(await cookies()).toBeGreaterThan(0)
-    await panel.getByRole('radio', { name: 'Med' }).click()
+    const panel = home.getByRole('dialog', { name: 'Memory and cleaner' })
+    await home.getByRole('button', { name: 'Clean up' }).click()
+    await expect(panel.locator('.row')).toHaveCount(1)
+    await expect(panel.locator('li')).toHaveCount(4)
+    await panel.getByRole('radio', { name: 'Med' }).check()
     await panel.getByText('Start cleaning').click()
     await expect(panel).toContainText('Done. Freed')
     await expect(panel).toContainText('0 visits')
+    await shot(home, 'cleaner')
     expect(await cookies()).toBeGreaterThan(0)
     // Erasing the history doesn't blank the launcher.
     await expect(launcher.locator('.icon')).toHaveCount(1)
     // The strongest level asks first.
-    await panel.getByRole('radio', { name: 'Max' }).click()
+    await panel.getByRole('radio', { name: 'Max' }).check()
     await panel.getByText('Start cleaning').click()
     await ui.getByRole('button', { name: 'Cancel' }).click()
     await expect(panel).toBeVisible()
@@ -3114,7 +3517,25 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
     await ui.getByRole('button', { name: 'Clean', exact: true }).click()
     await expect.poll(cookies).toBe(0)
     await expect(panel).toContainText('Done. Freed')
-    await shot(ui, 'cleaner-done')
+    // Without the page's token nobody gets an answer.
+    const status = await home.evaluate(
+      async () =>
+        (
+          await fetch('boogle://newtab/', {
+            method: 'POST',
+            body: new URLSearchParams({ token: 'x', action: 'memory.info' }),
+          })
+        ).status,
+    )
+    expect(status).toBe(403)
+    // It can be switched off, also on pages that are open.
+    await go(ui, 'boogle://settings/performance')
+    const settings = await pageAt(app, 'boogle://settings/performance')
+    await settings.locator('#homeMemory input[type=checkbox]').uncheck()
+    await ui.getByLabel('New tab', { exact: true }).click()
+    const plain = await pageAt(app, 'boogle://newtab')
+    await expect(plain.locator('#time')).toBeVisible()
+    await expect(plain.locator('#memory')).toHaveCount(0)
   } finally {
     await quit(app)
     server.close()

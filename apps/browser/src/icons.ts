@@ -12,6 +12,8 @@ export const ICONS = {
   globe:
     'M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2zm0 0c3.2 3.4 3.2 8.2 0 11.6m0-11.6c-3.2 3.4-3.2 8.2 0 11.6M2.3 8h11.4',
   folder: 'M2.5 12.5v-9h3.8l1.5 1.7h5.7v7.3z',
+  presets: 'M2.8 3h4.4v3.6H2.8zM8.8 3h4.4v3.6H8.8zM2.8 9.4h4.4V13H2.8zM8.8 9.4h4.4V13H8.8z',
+  pencil: 'M3 13l.6-2.8 7-7 2.200 2.200-7 7zM9.200 4.600l2.200 2.200',
   more: 'm4 4.5 3.5 3.5L4 11.5m4.5-7L12 8l-3.5 3.5',
   reader: 'M3 3.5h10M3 6.5h10M3 9.5h10M3 12.5h6',
   /** Boogle's own pages: the sun from the new tab page. */

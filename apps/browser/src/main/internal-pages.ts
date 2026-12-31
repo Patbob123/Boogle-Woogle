@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { PageAction, settingPatch } from '@boogle/protocol'
+import { MemoryAction, type MemoryInfo, PageAction, settingPatch } from '@boogle/protocol'
 import { app, dialog, protocol, type Session, safeStorage } from 'electron'
 import { defaultBrowser, makeDefaultBrowser } from './default-browser'
 import { errorPageHtml, parseErrorUrl } from './error-page'
@@ -24,7 +24,9 @@ import { SEARCH_ENGINES } from './url'
 /** Must run before the app is ready. */
 export function registerInternalScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'boogle', privileges: { standard: true, secure: true } },
+    // Fetch is for the memory card. Only boogle's own pages can read what they get, and what changes
+    // anything needs the token.
+    { scheme: 'boogle', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   ])
 }
 
@@ -154,6 +156,7 @@ export function handleInternalScheme(
   articles: ArticleStore,
   theme: () => Theme,
   engine: () => EngineState,
+  memory: (a: MemoryAction) => Promise<MemoryInfo | { said: string } | null>,
 ): void {
   /** Every page's own styles are written in the theme's variables, which go in here. */
   const page = (html: string, csp: string | ((themeStyle: string) => string)): Response => {
@@ -173,6 +176,11 @@ export function handleInternalScheme(
     if (request.method === 'POST') {
       const fields = Object.fromEntries(new URLSearchParams(await request.text()))
       if (fields.token !== token) return new Response('Forbidden', { status: 403 })
+      if (url.host === 'newtab') {
+        const asked = MemoryAction.safeParse(fields)
+        if (!asked.success) return new Response('Bad request', { status: 400 })
+        return Response.json(await memory(asked.data))
+      }
       const action = PageAction.safeParse(fields)
       if (!action.success) return new Response('Bad request', { status: 400 })
       await run(profile, data, extensions, action.data)
@@ -185,7 +193,7 @@ export function handleInternalScheme(
     }
     switch (url.host) {
       case 'newtab': {
-        const { searchEngine, windowOpacity, zen, zenSide } = profile.settings.get()
+        const { searchEngine, windowOpacity, zen, zenSide, homeMemory } = profile.settings.get()
         // Favourites first: the links on the bookmarks bar, then the pages visited most.
         const links = new Map<string, { url: string; title: string }>()
         if (ses === data) {
@@ -203,8 +211,9 @@ export function handleInternalScheme(
             profile.blocked.counts(),
             windowOpacity,
             zen ? zenSide : null,
+            homeMemory ? token : null,
           ),
-          newTabCsp(searchEngine),
+          newTabCsp(searchEngine, homeMemory),
         )
       }
       case 'history': {

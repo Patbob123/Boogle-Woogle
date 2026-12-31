@@ -40,6 +40,7 @@ const MIGRATIONS = [
    DELETE FROM settings WHERE key = 'showBookmarksBar';`,
   `CREATE TABLE site_css (host TEXT PRIMARY KEY, css TEXT NOT NULL);`,
   `CREATE TABLE launcher (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE, icon TEXT, position INTEGER NOT NULL);`,
+  `CREATE TABLE presets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, content TEXT NOT NULL);`,
 ]
 
 export function openDb(file: string): Db {

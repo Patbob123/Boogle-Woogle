@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { isLoadable, isNewTab, isSavableImage, isTabUrl, refererFor, resolveInput } from './url'
+import {
+  isLoadable,
+  isNewTab,
+  isSavableImage,
+  isTabUrl,
+  refererFor,
+  resolveDrop,
+  resolveInput,
+} from './url'
 
 describe('resolveInput', () => {
   it('passes http(s) urls through', () => {
@@ -82,5 +90,21 @@ describe('saving images', () => {
     expect(refererFor('https://a.test/p?q=1', 'https://b.test/i.png')).toBe('https://a.test/')
     expect(refererFor('https://a.test/p', 'http://b.test/i.png')).toBeNull()
     expect(refererFor('https://a.test/p', 'data:image/png,x')).toBeNull()
+  })
+})
+
+describe('resolveDrop', () => {
+  const query = (text: string) => new URL(resolveDrop(text)).searchParams.get('q')
+  it('searches for text, on one line and not endlessly long', () => {
+    expect(query('  frosted\n  glass ')).toBe('frosted glass')
+    expect(query('word '.repeat(2000))).toHaveLength(1000)
+  })
+  it('opens links and addresses', () => {
+    expect(resolveDrop('https://example.com/a')).toBe('https://example.com/a')
+    expect(resolveDrop('example.com')).toBe('https://example.com/')
+  })
+  it('never opens what a page may not lead to', () => {
+    for (const text of ['boogle://settings', 'javascript:alert(1)', 'file:///etc/passwd'])
+      expect(query(text), text).toBe(text)
   })
 })

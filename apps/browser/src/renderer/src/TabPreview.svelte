@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { TabInfo, TabPreview } from '@boogle/protocol'
-import { formatBytes } from './format'
+import { formatBytes } from '../../format'
 import Icon from './Icon.svelte'
 import { hostOf } from './site'
 import { ui } from './ui.svelte'

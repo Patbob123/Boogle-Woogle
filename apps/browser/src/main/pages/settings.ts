@@ -326,7 +326,8 @@ export function settingsHtml(p: SettingsPage): string {
           [0, 'Never'],
         ],
         'Saves memory. They load again when you go back to them.',
-      )}</div>`,
+      )}
+        ${toggle('homeMemory', 'Memory and cleaner on the new tab page', 'What boogle and your tabs use, with buttons to put tabs to sleep and to clean up', 'ram home')}</div>`,
     },
     {
       id: 'about',

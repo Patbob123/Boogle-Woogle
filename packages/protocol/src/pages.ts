@@ -45,6 +45,8 @@ export const Settings = z.object({
   theme: ThemeMode.default('desktop'),
   /** A picture of the page when the mouse rests on its tab. */
   tabPreviews: z.boolean().default(true),
+  /** Memory use and the cleaner on the new tab page. */
+  homeMemory: z.boolean().default(true),
   /** Hide the bars until the mouse reaches their edge of the window. */
   compact: z.boolean().default(false),
   /** Zen Mode: tabs and controls in a sidebar instead of along the top. */
@@ -89,6 +91,36 @@ const folder = z
   .string()
   .regex(/^\d*$/)
   .transform((v) => (v ? Number(v) : null))
+
+/**
+ * How much the cleaner erases. min: saved copies of files and the list of downloads. med: history as well.
+ * max: cookies and site data too, which signs the user out everywhere.
+ */
+export const CleanLevel = z.enum(['min', 'med', 'max'])
+export type CleanLevel = z.infer<typeof CleanLevel>
+
+/** What the new tab page's memory card asks for. It gets JSON back. */
+export const MemoryAction = z.discriminatedUnion('action', [
+  /** `all` also counts what the cleaner could erase. */
+  z.object({ action: z.literal('memory.info'), all: checkbox }),
+  z.object({ action: z.literal('memory.sleep') }),
+  z.object({ action: z.literal('memory.clean'), level: CleanLevel }),
+  /** Go to a tab. */
+  z.object({ action: z.literal('memory.tab'), id }),
+])
+export type MemoryAction = z.infer<typeof MemoryAction>
+
+/** Sizes are in words already. */
+export interface MemoryInfo {
+  used: string
+  computer: string
+  /** 0 to 1. */
+  share: number
+  /** The tabs of the window that use the most. */
+  tabs: { id: number; title: string; icon: string | null; size: string }[]
+  /** What each level erases, and how much of it there is. */
+  parts?: { level: CleanLevel; name: string; size: string }[]
+}
 
 /**
  * Forms posted by the internal boogle:// pages, discriminated by their `action` field.
