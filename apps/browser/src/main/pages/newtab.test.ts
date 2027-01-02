@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { newTabCsp, newTabHtml } from './newtab'
+import { newTabCsp, newTabHtml, siteName } from './newtab'
 
 const NONE = { today: 0, week: 0, total: 0 }
 
@@ -35,8 +35,21 @@ it('shows the time, the counts and escaped titles', () => {
   expect(html).toContain('12,345')
   expect(html).toContain('&lt;b&gt;x')
   expect(html).not.toContain('<b>x')
-  // A site without an icon gets its first letter, one without a title its address.
+  // A site without an icon gets its first letter, one without a title a short name.
   expect(html).toContain('data-letter="&lt;"')
   expect(html).toContain('<img src="data:image/png;base64,AQI="')
-  expect(html).toContain('<span>b.test</span>')
+  expect(html).toContain('<span>B</span>')
+})
+
+it.each([
+  ['https://www.twitch.tv/', 'Twitch'],
+  ['https://drive.google.com/drive/u/0', 'Drive'],
+  ['https://scratch.mit.edu/', 'Scratch'],
+  ['https://en.wikipedia.org/wiki/Cat', 'Wikipedia'],
+  ['https://x.com/', 'X'],
+  ['https://www.bbc.co.uk/', 'Bbc'],
+  ['http://192.168.1.1/', '192.168.1.1'],
+  ['http://localhost:3000/', 'localhost:3000'],
+])('names %s %s', (url, name) => {
+  expect(siteName(url)).toBe(name)
 })

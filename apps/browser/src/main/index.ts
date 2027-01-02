@@ -52,6 +52,7 @@ import { SiteGuard } from './net/site-guard'
 import { openProfile, type Profile } from './profile'
 import { openDb, shred } from './profile/db'
 import { FaviconStore } from './profile/favicons'
+import type { Incoming } from './profile/presets'
 import { type SavedWindow, SessionStore } from './profile/session'
 import { SiteCssStore } from './profile/site-css'
 import { clearData } from './profile/site-data'
@@ -166,7 +167,7 @@ function setUpSession(ses: Session, sessionProfile: Profile): Filters {
 let privateCount = 0
 
 function openWindow(
-  opts: { restore?: SavedWindow; private?: boolean; url?: string } = {},
+  opts: { restore?: SavedWindow; private?: boolean; url?: string; preset?: Incoming } = {},
 ): BrowserWindowController {
   let partition: string | undefined
   let windowProfile = profile
@@ -197,7 +198,7 @@ function openWindow(
       partition,
       downloads: (ses) => downloads.list(ses),
       saveAs: (wc, url, page) => downloads.saveAs(wc, url, page),
-      newWindow: (o) => openWindow({ private: o?.private }),
+      newWindow: (o) => openWindow({ private: o?.private, preset: o?.preset }),
       burn: () => void burn(),
       onTabsChanged: () => saved.touch(),
       onClosing: () => {
@@ -220,6 +221,7 @@ function openWindow(
     },
     opts.restore,
     opts.url,
+    opts.preset,
   )
   windows.add(w)
   w.win.on('focus', () => {

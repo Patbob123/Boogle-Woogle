@@ -476,10 +476,23 @@ export class TabManager {
     }
   }
 
+  /** Nothing is open here but new tab pages. */
+  get blank(): boolean {
+    return this.living.every((t) => !t.displayUrl)
+  }
+
   /** Open the tabs of a preset behind the others. The first one loads now, the rest when first shown. */
   openAll({ tabs, groups }: Incoming): void {
     if (!tabs.length) return
-    const blank = this.active
+    // Empty new tabs make way: the one in use, or all if there is nothing else.
+    const { blank } = this
+    const empty = this.living.filter(
+      (t) =>
+        !t.displayUrl &&
+        !t.pinned &&
+        this.partnerOf(t.id) === null &&
+        (blank || t.id === this.activeId),
+    )
     const ids = new Map(groups.map((g) => [g.id, this.nextGroup++]))
     for (const g of groups) this.groups.push({ ...g, id: ids.get(g.id) as number })
     const added = tabs.map((t) => {
@@ -489,9 +502,7 @@ export class TabManager {
     })
     this.arrange()
     this.activate((added[0] as Tab).id)
-    // An empty new tab was there to be used.
-    if (blank && !blank.displayUrl && !blank.pinned && this.partnerOf(blank.id) === null)
-      this.close(blank.id)
+    for (const t of empty) this.close(t.id)
   }
 
   create(

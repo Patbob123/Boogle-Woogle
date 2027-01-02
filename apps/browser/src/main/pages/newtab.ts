@@ -10,6 +10,20 @@ const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minut
 const date = (d: Date) =>
   d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
 
+/** Parts in front of an address that say nothing about which site it is. */
+const GENERIC = /^(www?\d*|m|mobile|app|web|home|my|[a-z]{2})$/
+
+/** A short name for a site without a title: "Drive" for drive.google.com, "Twitch" for www.twitch.tv. */
+export function siteName(url: string): string {
+  const { hostname, host } = new URL(url)
+  // Numbers and names without a dot are addresses on the local network.
+  if (/^[\d.]+$|^\[/.test(hostname) || !hostname.includes('.')) return host
+  const parts = hostname.split('.')
+  while (parts.length > 2 && GENERIC.test(parts[0] ?? '')) parts.shift()
+  const name = parts[0] ?? hostname
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
 /** Keeps the clock going. The page is served with the right time, so nothing jumps when this starts. */
 const CLOCK = `
 const time = document.getElementById('time'), date = document.getElementById('date')
@@ -213,7 +227,7 @@ export function newTabHtml(
   const e = SEARCH_ENGINES[engine]
   const tiles = top
     .map((r) => {
-      const name = r.title || new URL(r.url).hostname
+      const name = r.title.trim() || siteName(r.url)
       const icon = r.icon
         ? `<img src="${esc(r.icon)}" alt="" draggable="false">`
         : `<i data-letter="${esc(([...name][0] ?? '').toUpperCase())}"></i>`

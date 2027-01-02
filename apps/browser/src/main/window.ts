@@ -47,6 +47,7 @@ import type { SiteGuard } from './net/site-guard'
 import { print, savePdf } from './print'
 import type { Profile } from './profile'
 import type { Bookmark } from './profile/bookmarks'
+import type { Incoming } from './profile/presets'
 import type { SavedWindow } from './profile/session'
 import { clearSite, siteCookies } from './profile/site-data'
 import type { ArticleStore } from './reader/reader'
@@ -70,7 +71,8 @@ export interface WindowDeps {
   partition?: string
   downloads: (ses: Session) => DownloadInfo[]
   saveAs: (wc: WebContents, url: string, page: string) => void
-  newWindow: (opts?: { private: boolean }) => void
+  /** `preset`: the tabs it starts with. */
+  newWindow: (opts?: { private: boolean; preset?: Incoming }) => void
   onClosed: (w: BrowserWindowController) => void
   /** The window is about to close; its tabs still exist. */
   onClosing: (w: BrowserWindowController) => void
@@ -103,6 +105,7 @@ export class BrowserWindowController {
     private readonly deps: WindowDeps,
     restore?: SavedWindow,
     url?: string,
+    preset?: Incoming,
   ) {
     this.private = deps.partition !== undefined
     this.drawn = deps.profile.settings.get()
@@ -218,6 +221,7 @@ export class BrowserWindowController {
     else void wc.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 
     if (restore) this.tabs.restore(restore)
+    else if (preset) this.tabs.openAll(preset)
     else this.tabs.create(url)
     this.layoutViews()
   }
@@ -463,7 +467,10 @@ export class BrowserWindowController {
         break
       case 'open': {
         const preset = presets.get(a.id)
-        if (preset) this.tabs.openAll(preset)
+        if (!preset?.tabs.length) break
+        // In a window of its own, so that it never mixes with what is open.
+        if (this.tabs.blank) this.tabs.openAll(preset)
+        else this.deps.newWindow({ private: this.private, preset })
         break
       }
       case 'openTab': {

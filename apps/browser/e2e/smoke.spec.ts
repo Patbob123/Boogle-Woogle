@@ -2395,10 +2395,14 @@ test('presets keep tabs in order with their groups, take dragged tabs, and open 
     await ui.getByLabel('Menu', { exact: true }).click()
     await ui.getByRole('menuitem', { name: 'Presets' }).click()
     await ui.getByRole('button', { name: 'Open School' }).click()
-    // The empty new tab made way for them.
-    await expect(ui.locator('.tab')).toHaveCount(9)
-    const strip = () =>
-      ui.evaluate(() =>
+    // It gets a window of its own; this one stays as it was.
+    const bars = () => app.windows().filter((w) => w.url().includes('renderer/index.html'))
+    await expect.poll(() => bars().length).toBe(2)
+    const own = bars().find((w) => w !== ui) as Page
+    await expect(own.locator('.tab')).toHaveCount(5)
+    await expect(ui.locator('.tab')).toHaveCount(5)
+    const strip = (of: Page) => () =>
+      of.evaluate(() =>
         [...document.querySelectorAll('.strip .tab, .strip .group')]
           .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
           .map((e) =>
@@ -2408,11 +2412,21 @@ test('presets keep tabs in order with their groups, take dragged tabs, and open 
           )
           .join(' '),
       )
-    await expect
-      .poll(strip)
-      .toBe('Quercus #Writing *Notes *Essay Video #Writing *Notes *Essay Quercus Syllabus Doc')
-    await expect(ui.locator('.tab').nth(4)).toHaveClass(/active/)
-    await expect(ui.locator('.tab.asleep').filter({ hasText: 'Syllabus' })).toHaveCount(1)
+    const school = '#Writing *Notes *Essay Quercus Syllabus Doc'
+    await expect.poll(strip(own)).toBe(school)
+    await expect(own.locator('.tab').first()).toHaveClass(/active/)
+    await expect(own.locator('.tab.asleep').filter({ hasText: 'Syllabus' })).toHaveCount(1)
+    // A window with nothing but new tabs is used itself, and they make way.
+    await ui.getByLabel('Menu', { exact: true }).click()
+    await ui.getByRole('menuitem', { name: 'New window' }).click()
+    await expect.poll(() => bars().length).toBe(3)
+    const empty = bars().find((w) => w !== ui && w !== own) as Page
+    await empty.getByLabel('New tab', { exact: true }).click()
+    await expect(empty.locator('.tab')).toHaveCount(2)
+    await empty.getByRole('button', { name: 'Presets', exact: true }).click()
+    await empty.getByRole('button', { name: 'Open School' }).click()
+    await expect.poll(strip(empty)).toBe(school)
+    expect(bars()).toHaveLength(3)
 
     // Deleting asks once more.
     await button.click()
