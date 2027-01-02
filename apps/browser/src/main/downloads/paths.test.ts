@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { safeFileName, uniquePath } from './paths'
 
@@ -15,11 +16,11 @@ describe('safeFileName', () => {
 
 describe('uniquePath', () => {
   it('keeps the name when free', () => {
-    expect(uniquePath('/d', 'a.txt', () => false)).toBe('/d/a.txt')
+    expect(uniquePath('/d', 'a.txt', () => false)).toBe(join('/d', 'a.txt'))
   })
   it('adds a counter instead of overwriting', () => {
-    const taken = new Set(['/d/a.txt', '/d/a (1).txt'])
-    expect(uniquePath('/d', 'a.txt', (p) => taken.has(p))).toBe('/d/a (2).txt')
+    const taken = new Set([join('/d', 'a.txt'), join('/d', 'a (1).txt')])
+    expect(uniquePath('/d', 'a.txt', (p) => taken.has(p))).toBe(join('/d', 'a (2).txt'))
   })
 })
 

@@ -45,11 +45,30 @@ jobs:
           Write-Host $command
           $exe = $command.Split('"')[1]
           if (-not (Test-Path $exe)) { throw "No program at $exe" }
-          $p = Start-Process $exe -PassThru
+          New-Item -ItemType Directory look | Out-Null
+          $env:ELECTRON_ENABLE_LOGGING = '1'
+          $p = Start-Process $exe -ArgumentList '--remote-debugging-port=9222' -PassThru `
+            -RedirectStandardOutput look/out.txt -RedirectStandardError look/err.txt
           Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          try {
+            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+            $picture.Save("$PWD/look/screen.png")
+          } catch { Write-Host "No screenshot: $_" }
+          Get-Content look/out.txt, look/err.txt
           if ($p.HasExited) { throw "boogle stopped with code $($p.ExitCode)" }
           if (-not (Test-Path "$env:APPDATA\boogle\boogle.sqlite")) { throw 'No profile was made' }
+          $pages = (Invoke-WebRequest http://127.0.0.1:9222/json -TimeoutSec 10).Content
+          Write-Host $pages
           Get-Process boogle | Stop-Process -Force
+          if ($pages -notmatch 'renderer/index\.html') { throw 'The tabs and address bar are missing' }
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: what-it-looked-like
+          path: look
 
   tests:
     runs-on: windows-latest
@@ -63,6 +82,8 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Otherwise every test worker downloads it at the same time, over each other.
+      - run: pnpm --filter boogle exec install-electron
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:e2e

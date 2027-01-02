@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { defaultBrowser, makeDefaultBrowser } from './default-browser'
+import { isWindows } from './platform'
 
 let dir: string
 let env: Record<string, string>
@@ -28,7 +29,8 @@ const GET = 'xdg-settings get default-web-browser'
 const SET = 'xdg-settings set default-web-browser boogle.desktop'
 const HTML = 'xdg-mime query default text/html'
 
-describe('default browser', () => {
+// Windows has its own way; see default-browser-windows.ts.
+describe.skipIf(isWindows)('default browser', () => {
   it('is unavailable without an installed desktop file, or in an AppImage', async () => {
     const run = answers({ [GET]: 'boogle.desktop' })
     expect(await defaultBrowser({ ...env, XDG_DATA_DIRS: join(dir, 'none') }, run)).toBe(

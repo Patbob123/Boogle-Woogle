@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -24,17 +24,44 @@ import {
   test,
 } from '@playwright/test'
 
+const onWindows = process.platform === 'win32'
+
+/** What each boogle printed, to show when it doesn't come up. */
+const printed = new WeakMap<ElectronApplication, string[]>()
+
+/** Playwright starts boogle through a shell on Windows, and ending only that leaves boogle running. */
+function end(proc: ReturnType<ElectronApplication['process']>): void {
+  if (onWindows) spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'])
+  else proc.kill('SIGKILL')
+}
+
+/** Windows lets go of a process's files a moment after it has ended. */
+const removeHome = (home: string) =>
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+
 /** Page views are windows to Playwright too; the chrome UI is the one loaded from the renderer bundle. */
 async function chromeUi(app: ElectronApplication): Promise<Page> {
   for (let i = 0; i < 100; i++) {
     for (const w of app.windows()) if (w.url().includes('renderer/index.html')) return w
     await new Promise((r) => setTimeout(r, 100))
   }
-  throw new Error('chrome UI never appeared')
+  const inside = app.evaluate(({ BaseWindow, webContents }) => ({
+    windows: BaseWindow.getAllWindows().map((w) => ({ visible: w.isVisible(), ...w.getBounds() })),
+    contents: webContents.getAllWebContents().map((w) => `${w.getURL()} loading=${w.isLoading()}`),
+  }))
+  const late = new Promise((r) => setTimeout(r, 3000, 'no answer'))
+  const state = await Promise.race([inside, late]).catch(String)
+  throw new Error(
+    `chrome UI never appeared
+Playwright sees: ${JSON.stringify(app.windows().map((w) => w.url()))}
+Boogle says: ${JSON.stringify(state)}
+It printed:
+${printed.get(app)?.join('').slice(-3000)}`,
+  )
 }
 
 /** Every test gets its own home, so none of them touches the real boogle profile. */
-function launch(home: string, args: string[] = []): Promise<ElectronApplication> {
+async function launch(home: string, args: string[] = []): Promise<ElectronApplication> {
   // Fresh filter lists of our own, so tests never download the real ones.
   const dir = join(home, '.config', 'boogle')
   if (!existsSync(join(dir, 'adblock-2.bin'))) {
@@ -47,8 +74,8 @@ function launch(home: string, args: string[] = []): Promise<ElectronApplication>
   // Tests must not ask for, or write to, the user's real keyring.
   const all = ['--password-store=basic', ...args]
   // Windows doesn't take the place of the profile from the environment.
-  if (process.platform === 'win32') all.unshift(`--user-data-dir=${dir}`)
-  return electron.launch({
+  if (onWindows) all.unshift(`--user-data-dir=${dir}`)
+  const app = await electron.launch({
     ...(bin ? { executablePath: resolve(bin), args: all } : { args: ['.', ...all] }),
     // As in real use; extension service workers don't get their APIs without it.
     chromiumSandbox: true,
@@ -60,6 +87,11 @@ function launch(home: string, args: string[] = []): Promise<ElectronApplication>
       LOCALAPPDATA: join(home, 'Local'),
     },
   })
+  const lines: string[] = []
+  printed.set(app, lines)
+  app.process().stdout?.on('data', (d) => lines.push(String(d)))
+  app.process().stderr?.on('data', (d) => lines.push(String(d)))
+  return app
 }
 
 /**
@@ -70,7 +102,7 @@ async function quit(app: ElectronApplication): Promise<void> {
   const proc = app.process()
   if (proc.exitCode !== null || proc.signalCode !== null) return
   const gone = new Promise((r) => proc.once('exit', r))
-  const stuck = setTimeout(() => proc.kill('SIGKILL'), 3000)
+  const stuck = setTimeout(() => end(proc), 3000)
   void app.close().catch(() => {})
   await gone
   clearTimeout(stuck)
@@ -101,7 +133,7 @@ test('window opens, tabs open and close from the chrome UI', async () => {
     for (const bar of ['.top', '.toolbar']) expect(await region(bar)).toBe('no-drag')
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -146,7 +178,7 @@ test('new tab page loads and downloads are saved and listed', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -237,7 +269,7 @@ test('downloads ask where to, and so does Save image as, also for images a page 
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -262,7 +294,7 @@ test('the developer tools open on the page, also from the address bar', async ()
     expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu())).toBeNull()
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -301,7 +333,7 @@ test('a new tab puts the cursor in the address bar, and opening a page moves it 
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -352,7 +384,7 @@ test('tabs show icons, also before a restored tab has loaded; holding reload off
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -392,7 +424,7 @@ test('a slow tab icon survives the page changing its address, but not a new page
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -478,7 +510,7 @@ test('reader mode, saving a page as PDF, and viewing one', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -534,7 +566,7 @@ test('a shortcut moves the playing video into its own window and back', async ()
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -589,7 +621,7 @@ test('find in page, zoom, error page and a second window', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -641,7 +673,7 @@ test('history is recorded and removable, settings persist @relaunch', async () =
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -765,7 +797,7 @@ test('bookmarks: Ctrl+D, editor, bar, menus, order, import', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -798,7 +830,7 @@ test('bookmarks that do not fit on the bar are in a menu', async () => {
     expect(labels).toEqual(hidden.map((t) => t.trim()))
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -836,7 +868,7 @@ test('omnibox suggests pages from history', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -863,7 +895,7 @@ for (const how of ['quit', 'crash'] as const) {
         await new Promise((r) => setTimeout(r, 1500))
         const proc = app.process()
         const gone = new Promise((r) => proc.once('exit', r))
-        proc.kill('SIGKILL')
+        end(proc)
         await gone
       } else await quit(app)
 
@@ -879,7 +911,7 @@ for (const how of ['quit', 'crash'] as const) {
     } finally {
       await quit(app)
       server.close()
-      rmSync(home, { recursive: true, force: true })
+      removeHome(home)
     }
   })
 }
@@ -922,7 +954,7 @@ test('a permission request waits for an answer, is remembered and can be reset',
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -991,7 +1023,7 @@ test('private windows share nothing with the profile; cookies can be removed', a
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1066,7 +1098,7 @@ test('ads are blocked, counted and hidden, and a site can be let through', async
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1163,7 +1195,7 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1200,7 +1232,7 @@ test('colours follow the theme file while running, and the settings', async () =
       .toBe(true)
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1241,7 +1273,7 @@ test('a changed setting reaches new tab pages that are already open, in every wi
       .toEqual(['www.google.com', 'www.google.com'])
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1337,7 +1369,7 @@ test('compact mode hides the bars until they are wanted @alone', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1411,7 +1443,7 @@ test('idle background tabs sleep and wake up as they were', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1505,7 +1537,7 @@ test('Chrome Web Store: add, update, approve an update, remove', async () => {
     await expect.poll(() => [...copies(BITWARDEN), ...copies(DARK_READER)]).toEqual([])
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1554,7 +1586,7 @@ test('links from other programs open in the running browser', async () => {
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1654,7 +1686,7 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1767,7 +1799,7 @@ test('the menu, settings in sections with a search, and importing from Brave', a
     await expect((await pageAt(app, 'boogle://history')).getByText('Seen in Brave')).toBeVisible()
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1868,7 +1900,7 @@ test('the site popover, permissions in the settings, and tabs up to the top edge
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -1893,7 +1925,9 @@ test('a boogle that hung while quitting is ended, so pages keep their storage', 
     await old.evaluate(({ app }) => app.releaseSingleInstanceLock())
     const app = await launch(home)
     try {
-      expect(oldProcess.signalCode).toBe('SIGKILL')
+      // On Windows it is the shell around it that ends, with the exit code of boogle.
+      if (onWindows) await expect.poll(() => oldProcess.exitCode).not.toBeNull()
+      else expect(oldProcess.signalCode).toBe('SIGKILL')
       const ui = await chromeUi(app)
       await go(ui, site)
       await expect(ui.getByRole('tab').first()).toContainText('stored')
@@ -1901,9 +1935,9 @@ test('a boogle that hung while quitting is ended, so pages keep their storage', 
       await quit(app)
     }
   } finally {
-    oldProcess.kill('SIGKILL')
+    end(oldProcess)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2040,7 +2074,7 @@ test('Zen Mode puts the bars in a sidebar, on either side, also with compact mod
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2156,7 +2190,7 @@ test('split view shows two tabs side by side @alone', async () => {
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2179,7 +2213,7 @@ test('split view is back after a restart @relaunch', async () => {
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2276,7 +2310,7 @@ test('text dragged from a page to the bars is searched for, in this tab or a new
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2453,7 +2487,7 @@ test('presets keep tabs in order with their groups, take dragged tabs, and open 
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2590,7 +2624,7 @@ test('tabs and groups slide along the row, and tabs join the group they touch', 
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2675,7 +2709,7 @@ test('tabs can be put in coloured groups that fold and are saved @alone', async 
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2784,7 +2818,7 @@ test('a picture of an element can be copied or saved, also what is out of view @
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2829,7 +2863,7 @@ test('CSS of your own changes a site while you type, and stays @alone', async ()
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2905,7 +2939,7 @@ test('burning closes every tab and erases where you have been, but not bookmarks
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -2982,7 +3016,7 @@ test('a page can sign in through a popup, which closes itself', async () => {
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3102,7 +3136,7 @@ test('leaving a page with unsaved changes asks first, and then goes where it was
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3200,7 +3234,7 @@ test('links for other programs open after a question', async () => {
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3235,7 +3269,7 @@ test('a page can share what the user picks, and nothing if they cancel', async (
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3301,7 +3335,7 @@ test('menus are frosted glass over the page, as much as the settings say', async
   } finally {
     await quit(app)
     site.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3364,7 +3398,7 @@ test('the window buttons are icons, and can be changed in the settings', async (
     await expect(ui.locator('.controls')).toHaveCount(0)
   } finally {
     await quit(app)
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })
 
@@ -3561,6 +3595,6 @@ test('tabs show their page on hover, sites sit in the launcher, and the cleaner 
   } finally {
     await quit(app)
     server.close()
-    rmSync(home, { recursive: true, force: true })
+    removeHome(home)
   }
 })

@@ -42,7 +42,10 @@ describe('clearLeftover', () => {
     const gone = once(other, 'exit')
     writeFileSync(join(dir, 'running'), noteOf(other.pid as number))
     clearLeftover(dir, 100)
-    expect((await gone)[1]).toBe('SIGKILL')
+    const [code, signal] = await gone
+    // Windows has no signals: an ended process just has an exit code.
+    if (isWindows) expect(code).toBe(1)
+    else expect(signal).toBe('SIGKILL')
   })
 
   it('leaves another process alone that got the same PID', async () => {
