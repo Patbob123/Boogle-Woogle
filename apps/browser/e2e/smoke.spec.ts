@@ -26,6 +26,9 @@ import {
 
 const onWindows = process.platform === 'win32'
 
+/** Where downloads go: with no user-dirs config on Linux, Electron falls back to the home folder itself. */
+const downloadsOf = (home: string) => (onWindows ? join(home, 'Downloads') : home)
+
 /** What each boogle printed, to show when it doesn't come up. */
 const printed = new WeakMap<ElectronApplication, string[]>()
 
@@ -144,8 +147,7 @@ test('window opens, tabs open and close from the chrome UI', async () => {
 
 test('new tab page loads and downloads are saved and listed', async () => {
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
-  // With no user-dirs config, Electron falls back to $HOME itself as the download folder.
-  const dir = home
+  const dir = downloadsOf(home)
   const server = createServer((req, res) => {
     if (req.url === '/file.txt') {
       res.writeHead(200, {
@@ -261,7 +263,7 @@ test('downloads ask where to, and so does Save image as, also for images a page 
       await expect.poll(() => existsSync(file) && readFileSync(file).equals(png), id).toBe(true)
     }
     const names = await app.evaluate(() => (globalThis as unknown as { asked: string[] }).asked)
-    expect(names[1]).toBe(join(home, 'cat.png'))
+    expect(names[1]).toBe(join(downloadsOf(home), 'cat.png'))
     for (const name of names) expect(name).toMatch(/\.png$/)
     expect(referers.at(-1)).toBe(url)
     // Any other download asks too, until that is turned off.
@@ -1001,7 +1003,7 @@ test('private windows share nothing with the profile; cookies can be removed', a
     for (const w of [ui, priv]) await w.getByLabel('Downloads').click()
     await expect(names(ui)).toHaveText(['normal.zip'])
     await expect(names(priv)).toHaveText(['secret.zip'])
-    await expect.poll(() => existsSync(join(home, 'secret.zip'))).toBe(true)
+    await expect.poll(() => existsSync(join(downloadsOf(home), 'secret.zip'))).toBe(true)
     await ui.keyboard.press('Escape')
     await priv.keyboard.press('Escape')
 
@@ -1205,6 +1207,7 @@ test('an unpacked extension: add, content script, button, popup, tabs, turn off,
 })
 
 test('colours follow the theme file while running, and the settings', async () => {
+  test.skip(onWindows, 'There is no theme.conf on Windows')
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
   const file = join(home, '.config', 'theme', 'theme.conf')
   mkdirSync(join(home, '.config', 'theme'), { recursive: true })
@@ -1565,7 +1568,8 @@ test('links from other programs open in the running browser', async () => {
     const again = async (...args: string[]) => {
       const bin = process.env.BOOGLE_BIN
       const program = bin ? resolve(bin) : (createRequire(import.meta.url)('electron') as string)
-      const child = spawn(program, bin ? args : ['.', ...args], {
+      const profile = onWindows ? [`--user-data-dir=${join(home, '.config', 'boogle')}`] : []
+      const child = spawn(program, [...(bin ? [] : ['.']), ...profile, ...args], {
         env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
         stdio: 'ignore',
       })
@@ -1669,7 +1673,7 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
       }).toPass({ timeout: 10_000 })
     const page = await pageAt(app, `http://www.bad.example:${port}/`)
     await page.getByText('get').click()
-    await expect.poll(() => existsSync(join(home, 'setup.sh'))).toBe(true)
+    await expect.poll(() => existsSync(join(downloadsOf(home), 'setup.sh'))).toBe(true)
     await openIt()
     await expect(question(ui, 'Open setup.sh?')).toContainText(
       'It came from www.bad.example. The connection was not encrypted',
@@ -1678,7 +1682,7 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
     expect(await log()).toEqual([])
     await openIt()
     await reply(ui, 'Open setup.sh?', 'Open anyway')
-    await expect.poll(log).toEqual([join(home, 'setup.sh')])
+    await expect.poll(log).toEqual([join(downloadsOf(home), 'setup.sh')])
 
     // The settings page says how things stand, and the warning can be turned off.
     await go(ui, 'boogle://settings/privacy')
@@ -1697,7 +1701,9 @@ test('unencrypted and dangerous sites get a warning first, and programs a questi
 
 test('the menu, settings in sections with a search, and importing from Brave', async () => {
   const home = mkdtempSync(join(tmpdir(), 'boogle-home-'))
-  const brave = join(home, '.config', 'BraveSoftware', 'Brave-Browser')
+  const brave = onWindows
+    ? join(home, 'AppData', 'Local', 'BraveSoftware', 'Brave-Browser', 'User Data')
+    : join(home, '.config', 'BraveSoftware', 'Brave-Browser')
   mkdirSync(join(brave, 'Default'), { recursive: true })
   const json = (name: string, v: unknown) => writeFileSync(join(brave, name), JSON.stringify(v))
   json('Local State', { profile: { info_cache: { Default: { name: 'Me' } } } })
