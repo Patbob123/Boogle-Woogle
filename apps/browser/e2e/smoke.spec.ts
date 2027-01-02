@@ -73,8 +73,13 @@ async function launch(home: string, args: string[] = []): Promise<ElectronApplic
   const bin = process.env.BOOGLE_BIN
   // Tests must not ask for, or write to, the user's real keyring.
   const all = ['--password-store=basic', ...args]
-  // Windows doesn't take the place of the profile from the environment.
-  if (onWindows) all.unshift(`--user-data-dir=${dir}`)
+  if (onWindows) {
+    // Windows doesn't take the place of the profile from the environment.
+    all.unshift(`--user-data-dir=${dir}`)
+    // It looks for these in the home folder, and every real one has them.
+    for (const d of ['AppData/Roaming', 'AppData/Local', 'Downloads'])
+      mkdirSync(join(home, d), { recursive: true })
+  }
   const app = await electron.launch({
     ...(bin ? { executablePath: resolve(bin), args: all } : { args: ['.', ...all] }),
     // As in real use; extension service workers don't get their APIs without it.
@@ -84,7 +89,7 @@ async function launch(home: string, args: string[] = []): Promise<ElectronApplic
       HOME: home,
       XDG_CONFIG_HOME: join(home, '.config'),
       USERPROFILE: home,
-      LOCALAPPDATA: join(home, 'Local'),
+      LOCALAPPDATA: join(home, 'AppData', 'Local'),
     },
   })
   const lines: string[] = []
