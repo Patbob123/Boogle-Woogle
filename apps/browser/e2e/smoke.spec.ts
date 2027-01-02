@@ -2786,7 +2786,7 @@ test('a picture of an element can be copied or saved, also what is out of view @
       bottom: [0, 128, 0],
     })
     expect(await app.evaluate(() => (globalThis as { suggested?: string }).suggested)).toMatch(
-      /\/Shapes one\.png$/,
+      /[\\/]Shapes one\.png$/,
     )
     // The page never saw the click, and nothing of the picker is left in it.
     expect(await page.title()).toBe('Shapes / one')
