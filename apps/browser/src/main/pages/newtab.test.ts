@@ -20,7 +20,10 @@ it.each([null, 'secret'])(
 it('shows the time, the counts and escaped titles', () => {
   const html = newTabHtml(
     'duckduckgo',
-    [{ url: 'https://a.test/', title: '<b>x' }],
+    [
+      { url: 'https://a.test/', title: '<b>x', icon: null },
+      { url: 'https://b.test/', title: '', icon: 'data:image/png;base64,AQI=' },
+    ],
     { today: 3, week: 40, total: 12345 },
     80,
     null,
@@ -32,4 +35,8 @@ it('shows the time, the counts and escaped titles', () => {
   expect(html).toContain('12,345')
   expect(html).toContain('&lt;b&gt;x')
   expect(html).not.toContain('<b>x')
+  // A site without an icon gets its first letter, one without a title its address.
+  expect(html).toContain('data-letter="&lt;"')
+  expect(html).toContain('<img src="data:image/png;base64,AQI="')
+  expect(html).toContain('<span>b.test</span>')
 })

@@ -14,8 +14,9 @@ describe('ipc schemas', () => {
     expect(TabsState.safeParse({ tabs: [{ id: 1 }] }).success).toBe(false)
   })
   it('validates tab actions', () => {
-    expect(TabAction.safeParse({ type: 'move', id: 1, index: 0 }).success).toBe(true)
-    expect(TabAction.safeParse({ type: 'move', id: 1, index: -1 }).success).toBe(false)
+    const place = { type: 'place', id: 1, before: null, group: null }
+    expect(TabAction.safeParse(place).success).toBe(true)
+    expect(TabAction.safeParse({ ...place, before: 'x' }).success).toBe(false)
     expect(TabAction.safeParse({ type: 'close' }).success).toBe(false)
     expect(TabAction.safeParse({ type: 'nope' }).success).toBe(false)
   })

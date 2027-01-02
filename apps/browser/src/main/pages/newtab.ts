@@ -103,7 +103,7 @@ const hash = (script: string) => `'sha256-${createHash('sha256').update(script).
 
 /** The clock and the memory card are the only scripts the page may run. */
 export const newTabCsp = (engine: SearchEngineId, memory: boolean): string =>
-  `default-src 'none'; style-src 'unsafe-inline'; script-src ${hash(CLOCK)}${memory ? ` ${hash(MEMORY)}; connect-src boogle://newtab; img-src data:` : ''}; form-action ${new URL(SEARCH_ENGINES[engine].action).origin}; base-uri 'none'; frame-ancestors 'none'`
+  `default-src 'none'; style-src 'unsafe-inline'; script-src ${hash(CLOCK)}${memory ? ` ${hash(MEMORY)}; connect-src boogle://newtab` : ''}; img-src data:; form-action ${new URL(SEARCH_ENGINES[engine].action).origin}; base-uri 'none'; frame-ancestors 'none'`
 
 const STYLE = `
   :root{${SCENE_VARS}
@@ -112,22 +112,30 @@ const STYLE = `
   html,body{height:100%;margin:0}
   body{display:grid;grid-template-rows:1fr auto;color:var(--text);font:15px system-ui,sans-serif}
   .scene{position:fixed;inset:0;width:100%;height:100%;z-index:-1}
-  main{align-self:center;justify-self:center;width:min(560px,86vw);padding:24px 0;text-align:center}
+  main{align-self:center;justify-self:center;width:min(440px,86vw);padding:24px 0 12px;text-align:center}
   #time{font-size:clamp(56px,13vh,104px);font-weight:300;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   #date{margin:10px 0 30px;opacity:.8}
   input{width:100%;box-sizing:border-box;height:46px;padding:0 22px;border:1px solid var(--border);
     border-radius:999px;background:var(--glass);color:inherit;font:inherit;outline:none}
   input:focus{border-color:var(--accent)}
   input::placeholder{color:var(--text);opacity:.6}
-  nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:20px}
-  .tile{max-width:160px;padding:7px 14px;border-radius:999px;background:var(--glass);color:inherit;
-    font-size:12px;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  nav{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:22px}
+  .tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;
+    width:calc((100% - 30px)/4);aspect-ratio:1;padding:8px;border:1px solid var(--border);border-radius:18px;
+    background:var(--glass);color:inherit;font-size:12px;text-decoration:none}
   .tile:hover{background:var(--glass-hover)}
-  dl{display:flex;justify-content:center;gap:40px;margin:0;padding:0 20px 24px;text-align:center}
+  .tile:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .tile :is(img,i){width:32px;height:32px;border-radius:8px;object-fit:contain}
+  .tile i{background:color-mix(in srgb,var(--text) 14%,transparent);font:600 16px/32px system-ui,sans-serif}
+  .tile i::before{content:attr(data-letter)}
+  .tile span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  footer{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:16px;padding:0 20px 20px}
+  dl{display:flex;gap:28px;margin:0 0 0 auto;text-align:center}
   dl div{display:flex;flex-direction:column-reverse}
   dt{font-size:12px;opacity:.8}
   dd{margin:0;font-size:24px;font-variant-numeric:tabular-nums}
-  @media (max-height:420px){dl{display:none}}
+  @media (max-width:700px){footer{justify-content:center}dl{margin:0}}
+  @media (max-height:560px),(max-width:700px) and (max-height:780px){footer{display:none}}
 `
 
 const MEMORY_STYLE = `
@@ -136,12 +144,12 @@ const MEMORY_STYLE = `
   button:disabled{opacity:.6}
   :is(button,[name=level]):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   small{font-size:12px;opacity:.75;font-variant-numeric:tabular-nums}
-  #memory{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:26px;padding:12px 14px;border:1px solid var(--border);
+  #memory{display:flex;flex-wrap:wrap;align-items:center;gap:10px 8px;box-sizing:border-box;width:300px;padding:12px 14px;border:1px solid var(--border);
     border-radius:20px;background:var(--glass);text-align:left}
   #memory svg{width:42px;height:42px;transform:rotate(-90deg)}
   circle.track,#ring{fill:none;stroke-width:4;stroke:color-mix(in srgb,var(--text) 14%,transparent)}
   #ring{stroke:var(--accent);stroke-dasharray:0 100;transition:stroke-dasharray .4s}
-  .amount{flex:1;min-width:120px;margin-left:6px;display:flex;flex-direction:column}
+  .amount{flex:1;min-width:180px;margin-left:6px;display:flex;flex-direction:column}
   #used{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
   [role=status]{margin:0;font-size:12px;opacity:.85}
   [role=status]:empty{display:none}
@@ -166,7 +174,6 @@ const MEMORY_STYLE = `
   #clean{width:100%;background:var(--accent);color:var(--tint-solid);font-weight:600}
   #clean:not(:disabled):hover{background:color-mix(in srgb,var(--accent) 88%,var(--text))}
   #cleaned{margin-top:10px;text-align:center}
-  @media (max-height:560px){#memory{display:none}}
 `
 
 /** The numbers come once the page is there, so that measuring never holds up a new tab. */
@@ -193,7 +200,7 @@ const memoryHtml = (
 
 export function newTabHtml(
   engine: SearchEngineId,
-  top: { url: string; title: string }[],
+  top: { url: string; title: string; icon: string | null }[],
   blocked: BlockCounts,
   /** How solid the window is, in percent. The sky lets the same amount through. */
   opacity: number,
@@ -207,7 +214,10 @@ export function newTabHtml(
   const tiles = top
     .map((r) => {
       const name = r.title || new URL(r.url).hostname
-      return `<a class="tile" href="${esc(r.url)}" title="${esc(r.url)}">${esc(name)}</a>`
+      const icon = r.icon
+        ? `<img src="${esc(r.icon)}" alt="" draggable="false">`
+        : `<i data-letter="${esc(([...name][0] ?? '').toUpperCase())}"></i>`
+      return `<a class="tile" href="${esc(r.url)}" title="${esc(`${name}\n${r.url}`)}">${icon}<span>${esc(name)}</span></a>`
     })
     .join('')
   const whole = zen
@@ -220,7 +230,8 @@ export function newTabHtml(
 <body>${SCENE}<main><div id="time">${esc(time(now))}</div><div id="date">${esc(date(now))}</div>
 <form action="${esc(e.action)}" method="get">
 <input name="${esc(e.param)}" placeholder="Search the web" autocomplete="off"></form>
-<nav>${tiles}</nav>${token ? memoryHtml(token) : ''}</main>
-<dl aria-label="Ads and trackers blocked">${stat('Blocked today', blocked.today)}${stat('Past 7 days', blocked.week)}${stat('Ads and trackers blocked', blocked.total)}</dl>
+<nav aria-label="Sites">${tiles}</nav></main>
+<footer>${token ? memoryHtml(token) : ''}
+<dl aria-label="Ads and trackers blocked">${stat('Blocked today', blocked.today)}${stat('Past 7 days', blocked.week)}${stat('Ads and trackers blocked', blocked.total)}</dl></footer>
 <script>${CLOCK}</script>${token ? `<script>${MEMORY}</script>` : ''}</body></html>`
 }

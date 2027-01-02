@@ -203,7 +203,7 @@ export function handleInternalScheme(
           ])
             if (url && links.size < 8 && !links.has(url)) links.set(url, { url, title })
         }
-        const top = [...links.values()]
+        const top = [...links.values()].map((l) => ({ ...l, icon: profile.favicons.get(l.url) }))
         return page(
           newTabHtml(
             searchEngine,
