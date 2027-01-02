@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { basename } from 'node:path'
 import type { DownloadAction, DownloadInfo } from '@boogle/protocol'
 import { app, type DownloadItem, type Session, shell, type WebContents } from 'electron'
 import type { AskUser } from '../external'
@@ -105,7 +106,7 @@ export class DownloadManager {
   list(ses: Session): DownloadInfo[] {
     return this.of(ses).map((e) => ({
       id: e.id,
-      name: e.path.split('/').pop() ?? 'download',
+      name: basename(e.path),
       received: e.item.getReceivedBytes(),
       total: e.item.getTotalBytes(),
       state: e.state,
@@ -158,7 +159,7 @@ export class DownloadManager {
         : ''
       const answer = await this.ask({
         icon: 'download',
-        title: `Open ${e.path.split('/').pop()}?`,
+        title: `Open ${basename(e.path)}?`,
         detail: `This kind of file can run programs on your computer. Only open it if you trust where it came from.${from}${changed}`,
         buttons: [{ label: 'Cancel' }, { label: 'Open anyway', look: 'danger' }],
       })

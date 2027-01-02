@@ -7,7 +7,8 @@ export type AskUser = (question: Omit<Question, 'id'>) => Promise<number>
 /** Never handed to other programs: what a browser shows itself, and what can reach files or run code. */
 const REFUSED = new Set(
   `http https ws wss ftp file filesystem blob data about javascript vbscript view-source boogle chrome
-  chrome-extension chrome-untrusted devtools shell disk disks afp smb nfs hcp ms-help nntp`
+  chrome-extension chrome-untrusted devtools shell disk disks afp smb nfs hcp ms-help nntp
+  mk res ie.http vnd.ms.radio ms-msdt ms-officecmd ms-appinstaller search search-ms`
     .split(/\s+/)
     .map((s) => `${s}:`),
 )

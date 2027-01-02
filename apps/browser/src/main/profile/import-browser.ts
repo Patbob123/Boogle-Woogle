@@ -7,11 +7,26 @@ import type { ImportNode } from './bookmarks'
 
 /** Browsers built on Chromium, which all keep their profiles the same way. */
 const BROWSERS = [
-  { name: 'Brave', dir: 'BraveSoftware/Brave-Browser', flatpak: 'com.brave.Browser' },
-  { name: 'Google Chrome', dir: 'google-chrome', flatpak: 'com.google.Chrome' },
-  { name: 'Chromium', dir: 'chromium', flatpak: 'org.chromium.Chromium' },
-  { name: 'Microsoft Edge', dir: 'microsoft-edge', flatpak: 'com.microsoft.Edge' },
-  { name: 'Vivaldi', dir: 'vivaldi', flatpak: 'com.vivaldi.Vivaldi' },
+  {
+    name: 'Brave',
+    dir: 'BraveSoftware/Brave-Browser',
+    windows: 'BraveSoftware/Brave-Browser',
+    flatpak: 'com.brave.Browser',
+  },
+  {
+    name: 'Google Chrome',
+    dir: 'google-chrome',
+    windows: 'Google/Chrome',
+    flatpak: 'com.google.Chrome',
+  },
+  { name: 'Chromium', dir: 'chromium', windows: 'Chromium', flatpak: 'org.chromium.Chromium' },
+  {
+    name: 'Microsoft Edge',
+    dir: 'microsoft-edge',
+    windows: 'Microsoft/Edge',
+    flatpak: 'com.microsoft.Edge',
+  },
+  { name: 'Vivaldi', dir: 'vivaldi', windows: 'Vivaldi', flatpak: 'com.vivaldi.Vivaldi' },
 ]
 
 const MAX_VISITS = 50_000
@@ -43,11 +58,17 @@ const dig = (v: unknown, ...path: string[]): unknown =>
   path.reduce<unknown>((o, k) => (isObject(o) ? o[k] : undefined), v)
 const readJson = async (file: string): Promise<unknown> => JSON.parse(await readFile(file, 'utf8'))
 
-/** Every profile of every browser we can import from. */
-export async function importSources(configDir: string, home: string): Promise<ImportSource[]> {
+/** Every profile of every browser we can import from. `localAppData`: where they are on Windows. */
+export async function importSources(
+  configDir: string,
+  home: string,
+  localAppData?: string,
+): Promise<ImportSource[]> {
   const found: ImportSource[] = []
   for (const b of BROWSERS) {
-    const roots = [join(configDir, b.dir), join(home, '.var/app', b.flatpak, 'config', b.dir)]
+    const roots = localAppData
+      ? [join(localAppData, b.windows, 'User Data')]
+      : [join(configDir, b.dir), join(home, '.var/app', b.flatpak, 'config', b.dir)]
     for (const root of roots) {
       const state = await readJson(join(root, 'Local State')).catch(() => null)
       const profiles = dig(state, 'profile', 'info_cache')

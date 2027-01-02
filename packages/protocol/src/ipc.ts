@@ -81,6 +81,8 @@ export type WindowControl = z.infer<typeof WindowControl>
 export const WindowLayout = z.object({
   fullscreen: z.boolean(),
   maximized: z.boolean(),
+  /** The window's corners and edge are drawn by the system. */
+  square: z.boolean(),
   private: z.boolean(),
   /** The window's own buttons, in the order they are in. */
   buttons: z.object({

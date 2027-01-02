@@ -48,6 +48,7 @@ let bar = $state<BookmarksBar>({ visible: false, items: [] })
 let layout = $state<WindowLayout>({
   fullscreen: false,
   maximized: false,
+  square: false,
   private: false,
   opacity: 100,
   buttons: { style: 'icons', side: 'left', colours: true, shown: [] },
@@ -332,7 +333,7 @@ $effect(() => {
 })
 </script>
 
-{#if question}<Question {question} square={layout.fullscreen || layout.maximized} />{/if}
+{#if question}<Question {question} square={layout.fullscreen || layout.maximized || layout.square} />{/if}
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} onclick={() => (ui.popover = null)} onkeydown={(e) => e.key === 'Escape' && !ui.moving && (ui.popover = null)} onblur={() => {
   // Presets are edited with other windows at hand.
@@ -346,7 +347,7 @@ $effect(() => {
   onGap = false
 }} />
 
-<div class="frame" class:fullscreen={layout.fullscreen} class:maximized={layout.maximized} class:private={layout.private} class:popover={ui.popover !== null || ui.moving} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
+<div class="frame" class:fullscreen={layout.fullscreen} class:square={layout.maximized || layout.square} class:private={layout.private} class:popover={ui.popover !== null || ui.moving} class:compact={layout.compact} class:peek class:zen={layout.zen} class:left={layout.zen === 'left'} style:--opacity="{layout.opacity}%">
   <div class="tint" style:clip-path={tintPath(width, height, holes)}></div>
   {#if layout.zen}
     <!-- The new tab page draws the same scene in the same place, so the two look like one. -->
@@ -622,10 +623,10 @@ $effect(() => {
   .frame.fullscreen {
     display: none;
   }
-  .frame.maximized {
+  .frame.square {
     border-radius: 0;
   }
-  .maximized .tint {
+  .square .tint {
     border: 0;
   }
   .top {

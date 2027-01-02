@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build && electron-builder --linux AppImage --publish never",
+    "build:win": "electron-vite build && electron-builder --win nsis --x64 --publish never",
     "start": "electron-vite preview",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run --passWithNoTests",

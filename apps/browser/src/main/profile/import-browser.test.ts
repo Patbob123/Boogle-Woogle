@@ -89,6 +89,17 @@ describe('importing', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('finds browsers where Windows keeps them', async () => {
+    const local = join(root, 'Local')
+    const chrome = join(local, 'Google', 'Chrome', 'User Data')
+    mkdirSync(chrome, { recursive: true })
+    const state = { profile: { info_cache: { Default: { name: 'Me' } } } }
+    writeFileSync(join(chrome, 'Local State'), JSON.stringify(state))
+    expect(await importSources(root, root, local)).toEqual([
+      { id: join(chrome, 'Default'), label: 'Google Chrome', path: join(chrome, 'Default') },
+    ])
+  })
+
   it('brings everything over while the browser runs, and nothing twice', async () => {
     const sources = await importSources(root, root)
     expect(sources.map((s) => s.label)).toEqual(['Brave'])

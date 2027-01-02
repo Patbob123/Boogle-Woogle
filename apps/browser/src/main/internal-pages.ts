@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { MemoryAction, type MemoryInfo, PageAction, settingPatch } from '@boogle/protocol'
 import { app, dialog, protocol, type Session, safeStorage } from 'electron'
 import { defaultBrowser, makeDefaultBrowser } from './default-browser'
+import { openDefaultApps, windowsDefaultBrowser } from './default-browser-windows'
 import { errorPageHtml, parseErrorUrl } from './error-page'
 import type { ExtensionHost } from './extensions/host'
 import { readManifest } from './extensions/manifest'
@@ -12,6 +13,7 @@ import { originOf } from './net/permissions'
 import { newTabCsp, newTabHtml } from './pages/newtab'
 import { bookmarksHtml, extensionsHtml, historyHtml, privacyHtml } from './pages/render'
 import { type CookieKey, SETTINGS_CSP, settingsHtml } from './pages/settings'
+import { isWindows, seeThrough } from './platform'
 import type { Profile } from './profile'
 import { parseBookmarksHtml } from './profile/bookmarks'
 import { type ImportResult, importBrowser, importSources } from './profile/import-browser'
@@ -41,11 +43,14 @@ const token = randomBytes(32).toString('hex')
 /** How the cookies on disk are protected. Only the packaged browser has their encryption switched on. */
 function cookieKey(): CookieKey {
   if (!app.isPackaged) return 'off'
+  // Windows protects the key itself, with the user's sign-in.
+  if (isWindows) return 'keyring'
   const backend = safeStorage.getSelectedStorageBackend()
   return backend === 'basic_text' || backend === 'unknown' ? 'weak' : 'keyring'
 }
 
-const otherBrowsers = () => importSources(app.getPath('appData'), homedir())
+const otherBrowsers = () =>
+  importSources(app.getPath('appData'), homedir(), isWindows ? process.env.LOCALAPPDATA : undefined)
 /** What the last import did, for the settings page to tell. */
 let imported: ImportResult | null = null
 
@@ -99,7 +104,7 @@ async function run(
     }
     case 'browser.default':
       try {
-        await makeDefaultBrowser()
+        await (isWindows ? openDefaultApps() : makeDefaultBrowser())
       } catch {
         dialog.showErrorBox(
           'Could not change the default browser',
@@ -209,7 +214,7 @@ export function handleInternalScheme(
             searchEngine,
             top,
             profile.blocked.counts(),
-            windowOpacity,
+            seeThrough ? windowOpacity : 100,
             zen ? zenSide : null,
             homeMemory ? token : null,
           ),
@@ -234,7 +239,7 @@ export function handleInternalScheme(
             path: url.pathname.slice(1),
             query: url.searchParams.get('q') ?? '',
             settings: profile.settings.get(),
-            isDefault: await defaultBrowser(),
+            isDefault: await (isWindows ? windowsDefaultBrowser() : defaultBrowser()),
             engine: engine(),
             cookies: cookieKey(),
             version: app.getVersion(),

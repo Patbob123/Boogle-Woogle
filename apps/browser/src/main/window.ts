@@ -44,6 +44,7 @@ import type { PageBlocker } from './net/adblock'
 import type { EngineState } from './net/engine-update'
 import { originOf, PromptQueue } from './net/permissions'
 import type { SiteGuard } from './net/site-guard'
+import { isWindows, seeThrough } from './platform'
 import { print, savePdf } from './print'
 import type { Profile } from './profile'
 import type { Bookmark } from './profile/bookmarks'
@@ -115,8 +116,12 @@ export class BrowserWindowController {
       minWidth: 480,
       minHeight: 320,
       frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
+      // Windows gives it blur, rounded corners and snapping itself, but only if it isn't transparent.
+      ...(isWindows
+        ? seeThrough
+          ? { backgroundMaterial: 'acrylic' as const, backgroundColor: '#00000000' }
+          : { backgroundColor: deps.theme().tint }
+        : { transparent: true, backgroundColor: '#00000000' }),
       title: 'Boogle Woogle',
     })
 
@@ -721,7 +726,9 @@ export class BrowserWindowController {
       fullscreen: this.win.isFullScreen(),
       maximized: this.win.isMaximized(),
       private: this.private,
-      opacity: settings.windowOpacity,
+      // The system draws the corners and the edge.
+      square: isWindows,
+      opacity: seeThrough ? settings.windowOpacity : 100,
       buttons: {
         style: settings.buttonStyle,
         side: settings.buttonSide,

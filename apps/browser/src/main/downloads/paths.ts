@@ -1,13 +1,21 @@
 import { basename, extname, join } from 'node:path'
+import { isWindows } from '../platform'
+
+/** Names of devices, whatever comes after the dot. */
+const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i
 
 /** A safe file name from whatever the server suggested: no directories, no control characters, never empty. */
-export function safeFileName(name: string): string {
+export function safeFileName(name: string, windows = isWindows): string {
   const base = basename(name.replace(/\\/g, '/'))
   const clean = [...base]
     .map((ch) => (ch.charCodeAt(0) < 32 || '<>:"|?*'.includes(ch) ? '_' : ch))
     .join('')
     .trim()
-  return clean && clean !== '.' && clean !== '..' ? clean.slice(0, 200) : 'download'
+  if (!clean || clean === '.' || clean === '..') return 'download'
+  if (!windows) return clean.slice(0, 200)
+  // Windows drops dots and spaces at the end, which could turn it into another kind of file.
+  const kept = clean.slice(0, 200).replace(/[. ]+$/, '') || 'download'
+  return RESERVED.test(kept) ? `_${kept}` : kept
 }
 
 /** `dir/name`, or `dir/name (1).ext`, `(2)`... if it already exists. Never overwrites. */

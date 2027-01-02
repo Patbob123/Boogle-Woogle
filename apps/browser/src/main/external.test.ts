@@ -15,6 +15,8 @@ it('keeps web addresses, files and scripts to itself', () => {
     'javascript:alert(1)',
     'data:text/html,x',
     'smb://host/share',
+    'search-ms:query=x',
+    'ms-msdt:/id',
     'boogle://settings',
     'nonsense',
     `mailto:${'a'.repeat(9000)}`,

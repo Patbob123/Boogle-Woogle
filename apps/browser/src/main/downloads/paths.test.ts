@@ -22,3 +22,10 @@ describe('uniquePath', () => {
     expect(uniquePath('/d', 'a.txt', (p) => taken.has(p))).toBe('/d/a (2).txt')
   })
 })
+
+it('avoids names that mean something else on Windows', () => {
+  expect(safeFileName('nul.txt', true)).toBe('_nul.txt')
+  expect(safeFileName('a.exe. .', true)).toBe('a.exe')
+  expect(safeFileName('console.log', true)).toBe('console.log')
+  expect(safeFileName('aux.c', false)).toBe('aux.c')
+})

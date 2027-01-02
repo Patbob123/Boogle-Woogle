@@ -46,11 +46,19 @@ function launch(home: string, args: string[] = []): Promise<ElectronApplication>
   const bin = process.env.BOOGLE_BIN
   // Tests must not ask for, or write to, the user's real keyring.
   const all = ['--password-store=basic', ...args]
+  // Windows doesn't take the place of the profile from the environment.
+  if (process.platform === 'win32') all.unshift(`--user-data-dir=${dir}`)
   return electron.launch({
     ...(bin ? { executablePath: resolve(bin), args: all } : { args: ['.', ...all] }),
     // As in real use; extension service workers don't get their APIs without it.
     chromiumSandbox: true,
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config') },
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      USERPROFILE: home,
+      LOCALAPPDATA: join(home, 'Local'),
+    },
   })
 }
 

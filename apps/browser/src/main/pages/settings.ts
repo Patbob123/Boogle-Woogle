@@ -4,6 +4,7 @@ import { PERMISSIONS } from '../../permissions'
 import type { DefaultBrowserState } from '../default-browser'
 import { WEBMAIL } from '../mail'
 import type { EngineState } from '../net/engine-update'
+import { isWindows, seeThrough } from '../platform'
 import type { ImportResult, ImportSource } from '../profile/import-browser'
 import { SEARCH_ENGINES } from '../url'
 import { ENTRIES, type EntryId, esc, hidden, icon, shell } from './shell'
@@ -213,19 +214,23 @@ export function settingsHtml(p: SettingsPage): string {
           'theme',
           'Colours',
           [
-            ['desktop', 'From theme.conf'],
+            ...(isWindows ? [] : [['desktop', 'From theme.conf'] as [string, string]]),
             ['system', 'Like the system'],
             ['dark', 'Dark'],
             ['light', 'Light'],
           ],
-          'theme.conf is your own theme, in ~/.config/theme',
+          isWindows ? '' : 'theme.conf is your own theme, in ~/.config/theme',
         )}
-        ${pick('windowOpacity', 'See-through window', [
-          [100, 'Off'],
-          [80, 'A little'],
-          [55, 'Translucent'],
-          [35, 'Very translucent'],
-        ])}
+        ${
+          seeThrough
+            ? pick('windowOpacity', 'See-through window', [
+                [100, 'Off'],
+                [80, 'A little'],
+                [55, 'Translucent'],
+                [35, 'Very translucent'],
+              ])
+            : ''
+        }
         ${pick(
           'menuOpacity',
           'Frosted menus',
@@ -301,7 +306,9 @@ export function settingsHtml(p: SettingsPage): string {
         ${toggle('httpsOnly', 'Warn about unencrypted sites', 'Tries an encrypted connection first', 'https http secure')}
         ${row('Cookies on disk', '', {
           note: {
-            keyring: 'Encrypted, with a key in your system’s keyring.',
+            keyring: isWindows
+              ? 'Encrypted, with a key that only your Windows account can use.'
+              : 'Encrypted, with a key in your system’s keyring.',
             weak: 'No keyring was found, so they are easy to decrypt. Turn on KWallet or GNOME Keyring to protect them.',
             off: 'Not encrypted in this development version.',
           }[p.cookies],

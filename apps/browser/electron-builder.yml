@@ -32,3 +32,13 @@ linux:
       MimeType: x-scheme-handler/http;x-scheme-handler/https;
 appImage:
   artifactName: boogle-${version}-${arch}.AppImage
+win:
+  icon: packaging/icon.png
+  target: nsis
+nsis:
+  # For this user only, so it needs no administrator.
+  oneClick: true
+  perMachine: false
+  shortcutName: Boogle Woogle
+  include: packaging/installer.nsh
+  artifactName: boogle-setup-${version}-${arch}.${ext}

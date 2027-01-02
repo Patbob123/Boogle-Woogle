@@ -49,6 +49,7 @@ import { EngineUpdates } from './net/engine-update'
 import { attachPermissions, PermissionStore } from './net/permissions'
 import { attachScreenShare } from './net/screen-share'
 import { SiteGuard } from './net/site-guard'
+import { isWindows } from './platform'
 import { openProfile, type Profile } from './profile'
 import { openDb, shred } from './profile/db'
 import { FaviconStore } from './profile/favicons'
@@ -66,6 +67,8 @@ import { BrowserWindowController } from './window'
 // Run natively on Wayland when available, X11 otherwise.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 registerInternalScheme()
+// Windows groups the taskbar by this, and shows notifications only with it. The installer uses the same.
+if (isWindows) app.setAppUserModelId('boogle')
 
 // AppImage launchers add this when the system can't sandbox. Browsing without a sandbox isn't safe.
 if (app.isPackaged && app.commandLine.hasSwitch('no-sandbox')) {
@@ -523,7 +526,11 @@ app.whenReady().then(async () => {
   })
   theme = new ThemeSource({
     file: join(app.getPath('appData'), 'theme', 'theme.conf'),
-    mode: () => profile.settings.get().theme,
+    // There is no theme.conf on Windows.
+    mode: () => {
+      const { theme: mode } = profile.settings.get()
+      return isWindows && mode === 'desktop' ? 'system' : mode
+    },
     systemIsDark: () => nativeTheme.shouldUseDarkColors,
     onChange: () => {
       for (const w of windows) w.themeChanged()

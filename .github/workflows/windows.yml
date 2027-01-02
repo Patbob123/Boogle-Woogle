@@ -1,0 +1,69 @@
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter boogle build:win
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boogle-windows
+          path: apps/browser/release/boogle-setup-*.exe
+          if-no-files-found: error
+      - name: Install it, and see that it starts and is known as a browser
+        run: |
+          $setup = Get-ChildItem apps/browser/release/boogle-setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          reg query 'HKCU\Software\RegisteredApplications' /v 'Boogle Woogle'
+          if ($LASTEXITCODE) { throw 'Not registered as a browser' }
+          $command = (Get-Item 'HKCU:\Software\Classes\BoogleURL\shell\open\command').GetValue('')
+          Write-Host $command
+          $exe = $command.Split('"')[1]
+          if (-not (Test-Path $exe)) { throw "No program at $exe" }
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "boogle stopped with code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:APPDATA\boogle\boogle.sqlite")) { throw 'No profile was made' }
+          Get-Process boogle | Stop-Process -Force
+
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:e2e
+        if: ${{ !cancelled() }}
