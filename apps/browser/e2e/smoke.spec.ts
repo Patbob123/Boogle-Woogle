@@ -1577,7 +1577,8 @@ test('links from other programs open in the running browser', async () => {
     }
     const windows = () => app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length)
 
-    await again(`${base}/second`, 'file:///etc/passwd')
+    // Electron on Windows doesn't start with anything after an address. Windows only ever passes one.
+    await again(`${base}/second`, ...(onWindows ? [] : ['file:///etc/passwd']))
     await expect(ui.getByRole('tab')).toHaveCount(2)
     await expect(ui.getByRole('tab', { name: 'page /second' })).toHaveAttribute(
       'aria-selected',
